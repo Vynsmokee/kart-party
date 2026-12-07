@@ -696,7 +696,9 @@
       const pr = project(rk.x, rk.y);
       const steer = (input.right ? 1 : 0) - (input.left ? 1 : 0);
       const lean = smoothLean(me.id, steer);
-      const rel = S.normAngle(rk.angle - Math.atan2(ef.y, ef.x));
+      // Tu cámara va pegada detrás (rel≈0): se sesga según el volante para que al
+      // girar veas tu kart ladearse (3/4) en vez de siempre de espaldas.
+      const rel = S.normAngle(rk.angle - Math.atan2(ef.y, ef.x) + lean * 0.9);
       if (pr) list.push({ df: pr.df, fn: () => drawKart(pr, me.charId, me.name, true, frame, flagOf[me.id], lean, rel) });
     }
     list.sort((a, b) => b.df - a.df);
