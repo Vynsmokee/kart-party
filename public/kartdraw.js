@@ -1,10 +1,10 @@
 /*
  * Dibujo del kart con VISTAS MULTI-ÁNGULO (estilo Mario Kart / Super Mario Kart):
- * un único kart genérico igual para todos, pre-renderizado desde 3 vistas
- * (espaldas, lado, frente). Según el ángulo del kart respecto a la cámara se
- * elige la vista y, para el lado contrario, se dibuja en espejo. Así el kart ya
- * NO se ve igual desde todos los ángulos: de frente si viene hacia ti, de lado
- * si te cruza, de espaldas si se aleja.
+ * un único kart genérico igual para todos, pre-renderizado desde 5 vistas
+ * (espaldas, 3/4 trasera, lado, 3/4 delantera, frente). Con el espejo cubren
+ * 8 orientaciones. Según el ángulo del kart respecto a la cámara se elige la
+ * vista; así el kart ya NO se ve igual desde todos los ángulos: gira de verdad
+ * conforme cambia su rumbo respecto a la cámara.
  */
 (function (root) {
   const TAU = Math.PI * 2;
@@ -63,6 +63,29 @@
       helmet(c, 66, 40, 15, 0);
     }
 
+    // --- Vista 3/4 TRASERA (se aleja, girado): se ve la espalda y un costado ---
+    function drawBack3q(c) {
+      shadow(c);
+      tire(c, 42, 66, 18, 28);   // rueda trasera lejana (pequeña)
+      tire(c, 96, 60, 24, 36);   // rueda trasera cercana (grande)
+      tire(c, 88, 48, 15, 22);   // rueda delantera asomando
+      const g = c.createLinearGradient(0, 48, 0, 90);
+      g.addColorStop(0, BODY_L); g.addColorStop(0.5, BODY); g.addColorStop(1, BODY_D);
+      c.fillStyle = g;
+      c.beginPath();
+      c.moveTo(46, 54); c.lineTo(78, 50);
+      c.quadraticCurveTo(94, 64, 90, 84); c.lineTo(42, 86);
+      c.quadraticCurveTo(36, 66, 46, 54); c.closePath(); c.fill();
+      c.lineWidth = 2; c.strokeStyle = BODY_D; c.stroke();
+      c.fillStyle = BODY_D; // panel del costado que se aleja
+      c.beginPath();
+      c.moveTo(78, 50); c.lineTo(92, 58); c.lineTo(94, 80);
+      c.quadraticCurveTo(92, 86, 90, 84); c.closePath(); c.fill();
+      c.fillStyle = '#1a1722'; roundRect(c, 40, 80, 56, 11, 5); c.fill();
+      c.fillStyle = METAL; roundRect(c, 50, 32, 5, 12, 2); c.fill();
+      helmet(c, 60, 42, 14, 0);
+    }
+
     // --- Vista de FRENTE (el kart viene hacia ti) ---
     function drawFront(c) {
       shadow(c);
@@ -78,6 +101,28 @@
       c.fillStyle = '#1a1722'; roundRect(c, 34, 82, 64, 12, 6); c.fill();
       c.fillStyle = '#f3f0f7'; c.beginPath(); c.ellipse(66, 74, 9, 8, 0, 0, TAU); c.fill();
       helmet(c, 66, 40, 15, 1);
+    }
+
+    // --- Vista 3/4 DELANTERA (viene hacia ti, girado): frente y un costado ---
+    function drawFront3q(c) {
+      shadow(c);
+      tire(c, 44, 66, 18, 28);   // rueda delantera lejana (pequeña)
+      tire(c, 96, 62, 22, 34);   // rueda delantera cercana (grande)
+      const g = c.createLinearGradient(0, 50, 0, 92);
+      g.addColorStop(0, BODY_L); g.addColorStop(0.5, BODY); g.addColorStop(1, BODY_D);
+      c.fillStyle = g;
+      c.beginPath();
+      c.moveTo(44, 56); c.lineTo(80, 54);
+      c.quadraticCurveTo(92, 70, 88, 90); c.lineTo(42, 90);
+      c.quadraticCurveTo(36, 70, 44, 56); c.closePath(); c.fill();
+      c.lineWidth = 2; c.strokeStyle = BODY_D; c.stroke();
+      c.fillStyle = BODY_D; // panel del costado que se aleja
+      c.beginPath();
+      c.moveTo(80, 54); c.lineTo(94, 62); c.lineTo(96, 84);
+      c.quadraticCurveTo(92, 90, 88, 90); c.closePath(); c.fill();
+      c.fillStyle = '#1a1722'; roundRect(c, 40, 82, 56, 11, 5); c.fill();
+      c.fillStyle = '#f3f0f7'; c.beginPath(); c.ellipse(62, 76, 8, 7, 0, 0, TAU); c.fill();
+      helmet(c, 60, 42, 14, 1);
     }
 
     // --- Vista de LADO (te cruza), mirando a la derecha ---
@@ -103,16 +148,19 @@
         drawer(cv.getContext('2d'));
         return cv;
       };
-      views = [mk(drawBack), mk(drawSide), mk(drawFront)];
+      views = [mk(drawBack), mk(drawBack3q), mk(drawSide), mk(drawFront3q), mk(drawFront)];
     }
 
     // rel = ángulo del kart menos la dirección de la cámara (−π..π):
     // 0 = se aleja (espaldas), ±π = viene de frente, ±π/2 = de lado.
+    // 5 vistas en tramos de 45°; el signo de rel refleja en espejo el costado.
     function pickView(rel) {
       const a = Math.abs(rel);
-      if (a < 1.05) return { cv: views[0], flip: false };           // espaldas
-      if (a < 2.09) return { cv: views[1], flip: rel < 0 };          // lado (espejo)
-      return { cv: views[2], flip: false };                          // frente
+      if (a < 0.39) return { cv: views[0], flip: false };           // espaldas
+      if (a < 1.18) return { cv: views[1], flip: rel < 0 };         // 3/4 trasera
+      if (a < 1.96) return { cv: views[2], flip: rel < 0 };         // lado
+      if (a < 2.75) return { cv: views[3], flip: rel < 0 };         // 3/4 delantera
+      return { cv: views[4], flip: false };                          // frente
     }
 
     function drawKart(pr, charId, name, isMe, frame, flags, lean, rel) {
