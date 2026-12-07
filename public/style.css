@@ -194,11 +194,20 @@ input[type="text"]:focus { border-color: var(--accent2); }
 .mc-btn.use { width: 86px; height: 86px; border-radius: 50%; font-size: 16px; font-weight: 700; background: rgba(255,112,166,0.35); border-color: var(--accent); color: #fff; }
 
 .countdown {
-  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  font-family: 'Press Start 2P', monospace; font-size: 90px; color: #fff;
-  text-shadow: 0 6px 0 #0007; pointer-events: none;
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; pointer-events: none;
 }
-.countdown.go { color: var(--go); }
+.countdown .cd-num {
+  font-family: 'Press Start 2P', monospace; font-size: 94px; color: #fff;
+  text-shadow: 0 6px 0 #0007; line-height: 1; animation: cd-pop .35s ease-out;
+}
+.countdown .cd-num.lead { font-size: 40px; color: var(--gold); }
+.countdown .cd-num.go { color: var(--go); font-size: 110px; }
+.countdown .cd-sub {
+  font-family: 'Fredoka', sans-serif; font-size: 18px; font-weight: 600; color: #fff;
+  margin-top: 20px; text-shadow: 0 2px 8px #000, 0 0 3px #000;
+}
+@keyframes cd-pop { from { transform: scale(1.6); opacity: .2; } to { transform: scale(1); opacity: 1; } }
 
 .mobile-controls { position: absolute; inset: auto 0 0 0; display: flex; justify-content: space-between; padding: 24px; pointer-events: none; }
 .mc-left, .mc-right { display: flex; gap: 14px; align-items: flex-end; }

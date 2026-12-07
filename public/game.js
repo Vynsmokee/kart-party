@@ -24,6 +24,8 @@
   let lastSnap = null;
   let raceTimeBase = 0;
   let raceTimeAt = 0;
+  // Cuenta atrás (dirigida por el servidor) + salida turbo
+  let cdLeft = null, cdAt = 0, lastRevEmit = 0, cdKey = '';
 
   // ---------- Utilidades DOM ----------
   const $ = (id) => document.getElementById(id);
@@ -206,17 +208,27 @@
     }
   });
 
-  socket.on('raceStarting', (data) => startCountdown(data.duration || 3500));
+  socket.on('raceStarting', () => startCountdown());
 
   socket.on('snapshot', (snap) => {
     lastSnap = snap;
     snapshots.push({ ct: performance.now(), players: indexById(snap.players) });
     if (snapshots.length > 24) snapshots.shift();
-    raceTimeBase = snap.t - snap.raceStart;
-    raceTimeAt = performance.now();
     const self = snap.players.find((p) => p.id === me.id);
     if (self) reconcile(self);
-    if (!racing) { racing = true; $('countdown').hidden = true; }
+    if (snap.phase === 'countdown') {
+      // Aún en la parrilla: guarda cuánto falta para el GO (lo pinta frameLoop).
+      cdLeft = snap.cd; cdAt = performance.now();
+    } else { // 'racing'
+      raceTimeBase = snap.t - snap.raceStart;
+      raceTimeAt = performance.now();
+      if (!racing) {
+        racing = true;
+        const el = $('countdown');
+        el.innerHTML = '<div class="cd-num go">¡YA!</div>';
+        setTimeout(() => { el.hidden = true; el.innerHTML = ''; }, 650);
+      }
+    }
   });
 
   socket.on('finished', (results) => {
@@ -285,22 +297,36 @@
   }
 
   // ---------- Cuenta atrás ----------
-  function startCountdown(duration) {
+  // El arranque lo dirige el servidor: aquí solo preparamos la pantalla de carrera.
+  // La parrilla (todos en la línea) y la cuenta atrás se pintan desde los snapshots.
+  function startCountdown() {
     myKart = null; myKartPrev = null; pending = []; seq = 0; snapshots = []; lastSnap = null; racing = false;
+    cdLeft = null; cdAt = 0; cdKey = '';
     show('screen-race');
     resizeCanvas();
     const el = $('countdown');
+    el.hidden = false; el.innerHTML = '';
+  }
+
+  // Número de la cuenta atrás según los ms que faltan para el GO (fases lentas ~1.1s).
+  function cdNum(ms) {
+    if (ms > 3300) return '¡Listos!';
+    if (ms > 2200) return '3';
+    if (ms > 1100) return '2';
+    return '1';
+  }
+
+  // Solo reescribe (y reanima) cuando cambia el número, para no parpadear cada frame.
+  function updateCountdownOverlay() {
+    if (racing || !lastSnap || lastSnap.phase !== 'countdown' || cdLeft == null) return;
+    const num = cdNum(cdLeft - (performance.now() - cdAt));
+    if (num === cdKey) return;
+    cdKey = num;
+    const lead = num.length > 1;
+    const el = $('countdown');
     el.hidden = false;
-    const end = performance.now() + duration;
-    function tick() {
-      const left = end - performance.now();
-      if (left <= 0) { el.textContent = '¡YA!'; el.classList.add('go'); setTimeout(() => (el.hidden = true), 500); return; }
-      const n = Math.ceil(left / 1000) - 1;
-      el.textContent = n <= 0 ? '¡YA!' : String(n);
-      el.classList.toggle('go', n <= 0);
-      requestAnimationFrame(tick);
-    }
-    tick();
+    el.innerHTML = `<div class="cd-num${lead ? ' lead' : ''}">${num}</div>`
+                 + `<div class="cd-sub">Mantén ▲ al salir para turbo 🚀</div>`;
   }
 
   // ---------- Render Modo-7 ----------
@@ -377,7 +403,19 @@
         acc -= DT; steps += 1;
       }
       if (steps >= 6) acc = 0;
-    } else { acc = 0; if (myKart) myKartPrev = { x: myKart.x, y: myKart.y, angle: myKart.angle }; }
+    } else {
+      acc = 0;
+      if (myKart) myKartPrev = { x: myKart.x, y: myKart.y, angle: myKart.angle };
+      // Durante la cuenta atrás informa si aceleramos (para la salida turbo).
+      if (!racing && lastSnap && lastSnap.phase === 'countdown') {
+        const nowMs = performance.now();
+        if (nowMs - lastRevEmit > 100) {
+          lastRevEmit = nowMs;
+          seq += 1;
+          socket.emit('input', { seq, up: input.up, down: false, left: false, right: false });
+        }
+      }
+    }
   }
 
   function renderedSelf() {
@@ -452,19 +490,32 @@
     ctx.beginPath(); ctx.ellipse(pr.sx - s * 4, pr.sy - s, s * 6, s * 2.5, 0, 0, Math.PI * 2); ctx.fill();
   }
 
+  // Caja de objeto estilo SMK: panel plano pegado al piso, con "?" y arcoíris animado.
   function drawItemBox(pr) {
     const s = pr.scale;
-    const y = pr.sy - s * 13 - Math.sin(performance.now() / 300) * s * 3;
-    const sz = Math.max(8, s * 16);
-    ctx.save(); ctx.translate(pr.sx, y);
-    ctx.fillStyle = 'rgba(255,209,102,0.25)';
-    ctx.beginPath(); ctx.arc(0, 0, sz * 0.9, 0, Math.PI * 2); ctx.fill();
-    roundRect(ctx, -sz / 2, -sz / 2, sz, sz, s * 3);
-    ctx.fillStyle = '#ffd166'; ctx.fill();
-    ctx.lineWidth = Math.max(1, s * 1.2); ctx.strokeStyle = '#8a6d1a'; ctx.stroke();
-    ctx.fillStyle = '#8a6d1a'; ctx.font = `bold ${Math.round(sz * 0.75)}px Fredoka, sans-serif`;
+    const t = performance.now() / 1000;
+    const hue = (t * 90 + pr.sx) % 360; // arcoíris que gira
+    const w = Math.max(10, s * 17), h = w * 0.5; // rombo aplastado => parece tumbado en el suelo
+    ctx.save();
+    ctx.translate(pr.sx, pr.sy);
+    // brillo en el suelo
+    ctx.fillStyle = `hsla(${hue}, 90%, 60%, 0.28)`;
+    ctx.beginPath(); ctx.ellipse(0, 0, w * 1.15, h * 1.25, 0, 0, Math.PI * 2); ctx.fill();
+    // panel romboidal con degradado arcoíris
+    const g = ctx.createLinearGradient(-w, -h, w, h);
+    for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, `hsl(${(hue + i * 60) % 360}, 92%, 58%)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, -h); ctx.lineTo(w, 0); ctx.lineTo(0, h); ctx.lineTo(-w, 0); ctx.closePath();
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, s * 1.3); ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.stroke();
+    // "?" encima
+    ctx.font = `bold ${Math.round(Math.max(8, s * 10))}px Fredoka, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('?', 0, s); ctx.textBaseline = 'alphabetic';
+    ctx.lineWidth = Math.max(1, s * 2); ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+    ctx.strokeText('?', 0, -h * 0.1);
+    ctx.fillStyle = '#fff'; ctx.fillText('?', 0, -h * 0.1);
+    ctx.textBaseline = 'alphabetic';
     ctx.restore();
   }
 
@@ -569,7 +620,7 @@
     $('item-icon').innerHTML = it ? itemSVG(self.item) : '';
     $('item-name').textContent = it ? it.name : 'Sin objeto';
     $('item-slot').classList.toggle('has', !!it);
-    const elapsed = raceTimeBase + (performance.now() - raceTimeAt);
+    const elapsed = racing ? raceTimeBase + (performance.now() - raceTimeAt) : 0;
     $('hud-time').textContent = (Math.max(0, elapsed) / 1000).toFixed(1) + 's';
     const ord = [...lastSnap.players].sort((a, b) => {
       if (a.finished && b.finished) return a.place - b.place;
@@ -610,7 +661,8 @@
     if (!$('screen-race').classList.contains('active')) return;
     if (now === undefined) now = performance.now();
     fixedUpdate(now);
-    const rk = renderedSelf() || { x: 720, y: 188, angle: 0 };
+    updateCountdownOverlay();
+    const rk = renderedSelf() || { x: TRACK.cx - 80, y: TRACK.cy - (TRACK.ryOut + TRACK.ryIn) / 2, angle: 0 };
     setupCamera(rk);
     drawGround();
     ctx.setTransform(1, 0, 0, 1, 0, 0);

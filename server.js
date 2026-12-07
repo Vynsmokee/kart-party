@@ -62,7 +62,8 @@ const io = new Server(server, { cors: { origin: '*' } });
 
 const PORT = process.env.PORT || 3000;
 const TICK_MS = 1000 / 30;
-const COUNTDOWN_MS = 3500;
+const COUNTDOWN_MS = 5300; // arranque estilo Mario Kart: parrilla visible + cuenta lenta
+const ROCKET_WINDOW_MS = 1600; // ventana para la salida turbo (acelerar justo antes del GO)
 const RACE_HARD_LIMIT_MS = 4 * 60 * 1000; // corta la carrera pase lo que pase
 const FINISH_GRACE_MS = 45 * 1000; // tras el 1º en meta, el resto tiene este tiempo
 const DISCONNECT_GRACE_MS = 30 * 1000; // margen para reconectar sin perder la plaza
@@ -146,6 +147,7 @@ function newPlayer(id, charId, isBot = false, token = null) {
     slowUntil: 0, boostUntil: 0, stunUntil: 0, shieldUntil: 0,
     speedMul: 1, stunned: false,
     useReq: false, botUseAt: 0,
+    revStart: 0, // desde cuándo mantiene acelerador en la cuenta atrás (salida turbo)
   };
 }
 
@@ -188,6 +190,7 @@ function resetKart(p, index) {
   p.gunUntil = 0; p.lastShotAt = 0;
   p.slowUntil = 0; p.boostUntil = 0; p.stunUntil = 0; p.shieldUntil = 0;
   p.speedMul = 1; p.stunned = false; p.useReq = false; p.botUseAt = 0;
+  p.revStart = 0;
 }
 
 function startRace(room) {
@@ -449,16 +452,71 @@ function botThink(p) {
   return input;
 }
 
+// Construye el snapshot autoritativo. phase: 'countdown' | 'racing'.
+// En la cuenta atrás los karts van en la parrilla (quietos) pero YA se envían,
+// para que todos se vean en la línea de salida antes de arrancar.
+function buildSnapshot(room, now, phase, cdMs) {
+  const players = [...room.players.values()];
+  const snap = {
+    t: now,
+    phase,
+    raceStart: room.raceStart,
+    players: players.map((p) => ({
+      id: p.id,
+      x: Math.round(p.x * 10) / 10,
+      y: Math.round(p.y * 10) / 10,
+      angle: Math.round(p.angle * 1000) / 1000,
+      speed: Math.round(p.speed),
+      progress: Math.round(p.progress * 1000) / 1000,
+      lap: lapOf(p),
+      place: p.place,
+      finished: p.finished,
+      lastSeq: p.lastSeq,
+      item: p.item,
+      gun: p.gunUntil > now,
+      shield: p.shieldUntil > now,
+      boost: p.boostUntil > now,
+      stun: p.stunUntil > now,
+      smul: Math.round(p.speedMul * 100) / 100,
+    })),
+    items: room.items.filter((b) => b.active).map((b) => ({ x: b.x, y: b.y })),
+    proj: room.projectiles.map((pr) => ({ x: Math.round(pr.x), y: Math.round(pr.y), angle: Math.round(pr.angle * 100) / 100, type: pr.type })),
+    hz: room.hazards.map((h) => ({ x: Math.round(h.x), y: Math.round(h.y) })),
+    sat: room.strikes.map((st) => {
+      const t = room.players.get(st.targetId);
+      return t ? { x: Math.round(t.x), y: Math.round(t.y), ms: st.impactAt - now } : null;
+    }).filter(Boolean),
+    fx: room.fx.map((f) => ({ type: f.type, x: f.x, y: f.y, a: Math.max(0, (f.until - now) / f.dur) })),
+  };
+  if (cdMs != null) snap.cd = cdMs; // ms que faltan para el GO
+  return snap;
+}
+
 // Bucle global de simulación
 setInterval(() => {
   const now = Date.now();
   for (const room of rooms.values()) {
     if (room.state === 'countdown') {
+      // Registra quién mantiene el acelerador (para la salida turbo tipo Mario Kart).
+      for (const p of room.players.values()) {
+        if (p.input && p.input.up) { if (!p.revStart) p.revStart = now; }
+        else p.revStart = 0;
+      }
       if (now >= room.countdownEnd) {
         room.state = 'racing';
         room.raceStart = now;
+        // Salida turbo: impulso si aceleras justo antes del GO (no demasiado pronto).
+        for (const p of room.players.values()) {
+          let rocket;
+          if (p.isBot) rocket = Math.random() < 0.6;
+          else rocket = !!(p.input && p.input.up) && p.revStart > 0 && (now - p.revStart) <= ROCKET_WINDOW_MS;
+          if (rocket) { p.boostUntil = now + 1400; p.speed = K.MAX_SPEED * 0.9; }
+        }
+      } else {
+        // Sigue en cuenta atrás: envía la parrilla para que todos se vean en la meta.
+        io.to(room.code).emit('snapshot', buildSnapshot(room, now, 'countdown', room.countdownEnd - now));
+        continue;
       }
-      continue;
     }
     if (room.state !== 'racing') continue;
 
@@ -492,37 +550,7 @@ setInterval(() => {
     }
 
     // Snapshot autoritativo
-    const snap = {
-      t: now,
-      raceStart: room.raceStart,
-      players: players.map((p) => ({
-        id: p.id,
-        x: Math.round(p.x * 10) / 10,
-        y: Math.round(p.y * 10) / 10,
-        angle: Math.round(p.angle * 1000) / 1000,
-        speed: Math.round(p.speed),
-        progress: Math.round(p.progress * 1000) / 1000,
-        lap: lapOf(p),
-        place: p.place,
-        finished: p.finished,
-        lastSeq: p.lastSeq,
-        item: p.item,
-        gun: p.gunUntil > now,
-        shield: p.shieldUntil > now,
-        boost: p.boostUntil > now,
-        stun: p.stunUntil > now,
-        smul: Math.round(p.speedMul * 100) / 100,
-      })),
-      items: room.items.filter((b) => b.active).map((b) => ({ x: b.x, y: b.y })),
-      proj: room.projectiles.map((pr) => ({ x: Math.round(pr.x), y: Math.round(pr.y), angle: Math.round(pr.angle * 100) / 100, type: pr.type })),
-      hz: room.hazards.map((h) => ({ x: Math.round(h.x), y: Math.round(h.y) })),
-      sat: room.strikes.map((st) => {
-        const t = room.players.get(st.targetId);
-        return t ? { x: Math.round(t.x), y: Math.round(t.y), ms: st.impactAt - now } : null;
-      }).filter(Boolean),
-      fx: room.fx.map((f) => ({ type: f.type, x: f.x, y: f.y, a: Math.max(0, (f.until - now) / f.dur) })),
-    };
-    io.to(room.code).emit('snapshot', snap);
+    io.to(room.code).emit('snapshot', buildSnapshot(room, now, 'racing'));
   }
 }, TICK_MS);
 
@@ -659,7 +687,7 @@ io.on('connection', (socket) => {
 
   socket.on('input', (data) => {
     const room = currentRoom();
-    if (!room || room.state !== 'racing') return;
+    if (!room || (room.state !== 'racing' && room.state !== 'countdown')) return;
     const p = room.players.get(socket.id);
     if (!p || !data) return;
     if (typeof data.seq === 'number' && data.seq > p.lastSeq) {
