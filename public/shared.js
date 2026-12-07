@@ -100,9 +100,15 @@
     }
     kart.speed = clamp(kart.speed, -K.MAX_REVERSE, K.MAX_SPEED * mul);
 
-    // Dirección (escala con la velocidad; se invierte en reversa)
+    // Dirección (escala con la velocidad; se invierte en reversa).
+    // Damos un giro mínimo aunque estés casi parado: así puedes re-orientarte y
+    // salir si un choque te deja atascado (antes, con velocidad ~0 el volante no
+    // respondía y el kart quedaba "queriendo voltear pero sin poder").
     const steer = (input.left ? -1 : 0) + (input.right ? 1 : 0);
-    const turnScale = clamp(kart.speed / 120, -1, 1);
+    let turnScale = clamp(kart.speed / 120, -1, 1);
+    if (steer !== 0 && Math.abs(turnScale) < 0.5) {
+      turnScale = 0.5 * (kart.speed < -1 ? -1 : 1);
+    }
     kart.angle += steer * K.TURN * turnScale * dt;
     kart.angle = normAngle(kart.angle);
 
@@ -133,15 +139,15 @@
   }
 
   function makeSpawn(index) {
-    // Rejilla de salida en la recta superior, justo antes de la meta.
-    // Se ancla al óvalo (no a números fijos) para adaptarse al tamaño de la pista.
-    // El espaciado es constante porque los karts miden lo mismo, no escalan con el mapa.
-    const col = index % 3;
-    const row = Math.floor(index / 3);
+    // Parrilla escalonada de 2 anchos (estilo Mario Kart), hacia atrás desde la meta.
+    // Se ancla al óvalo para adaptarse al tamaño de la pista. Separación amplia
+    // (46 en X entre filas, 60 en Y entre carriles) para que no se solapen ni se
+    // atasquen al arrancar: cada kart mide ~28 de diámetro de colisión.
+    const col = index % 2;                // 0 = carril de dentro, 1 = de fuera
+    const row = Math.floor(index / 2);
     const bandMid = TRACK.cy - (TRACK.ryOut + TRACK.ryIn) / 2; // centro del anillo arriba
-    const bandH = TRACK.ryOut - TRACK.ryIn;                    // ancho del anillo en Y
-    const x = TRACK.cx - 80 - col * 46 - row * 10;
-    const y = bandMid - bandH * 0.18 + (index % 2) * 60 + (col === 1 ? 0 : 8);
+    const x = TRACK.cx - 50 - row * 46;   // filas sucesivas, más atrás de la meta
+    const y = bandMid + (col === 0 ? -30 : 30);
     return { x, y, angle: 0 };
   }
 

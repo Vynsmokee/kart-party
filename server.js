@@ -510,7 +510,9 @@ setInterval(() => {
           let rocket;
           if (p.isBot) rocket = Math.random() < 0.6;
           else rocket = !!(p.input && p.input.up) && p.revStart > 0 && (now - p.revStart) <= ROCKET_WINDOW_MS;
-          if (rocket) { p.boostUntil = now + 1400; p.speed = K.MAX_SPEED * 0.9; }
+          // Empujón más suave al salir (antes 0.9*max embestía al de delante):
+          // el impulso real lo da boostUntil (x1.6 de aceleración) durante 1.4s.
+          if (rocket) { p.boostUntil = now + 1400; p.speed = Math.max(p.speed, K.MAX_SPEED * 0.5); }
         }
       } else {
         // Sigue en cuenta atrás: envía la parrilla para que todos se vean en la meta.
