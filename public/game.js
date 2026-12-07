@@ -302,8 +302,6 @@
   function startCountdown() {
     myKart = null; myKartPrev = null; pending = []; seq = 0; snapshots = []; lastSnap = null; racing = false;
     cdLeft = null; cdAt = 0; cdKey = '';
-    // Coloca la cámara en la parrilla para que no haga barrido al empezar.
-    camX = TRACK.cx; camY = TRACK.cy - (TRACK.ryOut + TRACK.ryIn) / 2;
     show('screen-race');
     resizeCanvas();
     const el = $('countdown');
@@ -331,13 +329,14 @@
                  + `<div class="cd-sub">Mantén ▲ al salir para turbo 🚀</div>`;
   }
 
-  // ---------- Render CENITAL (top-down) ----------
+  // ---------- Render Modo-7 ----------
   const canvas = $('game');
   const ctx = canvas.getContext('2d');
-  let cw = 0, ch = 0, dpr = 1, ZOOM = 0.9;
-  let camX = TRACK.cx, camY = TRACK.cy; // cámara que sigue al jugador
+  let cw = 0, ch = 0, dpr = 1;
+  const ground = document.createElement('canvas');
+  const gctx = ground.getContext('2d');
 
-  // Mapa top-down pre-renderizado (se dibuja directo, sin perspectiva)
+  // Mapa top-down pre-renderizado (se muestrea en perspectiva)
   const MAP = document.createElement('canvas');
   MAP.width = TRACK.W >> 1; MAP.height = TRACK.H >> 1; // mitad de resolución (se muestrea escalado)
   function mapEllipse(m, cx, cy, rx, ry, fill) { m.beginPath(); m.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); m.fillStyle = fill; m.fill(); }
@@ -367,8 +366,7 @@
     cw = window.innerWidth; ch = window.innerHeight;
     canvas.width = cw * dpr; canvas.height = ch * dpr;
     canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
-    // Zoom: más chico en móvil para ver algo de pista; más grande en desktop.
-    ZOOM = S.clamp(Math.min(cw, ch) / 760, 0.55, 1.05);
+    ground.width = cw; ground.height = ch;
   }
   window.addEventListener('resize', resizeCanvas);
 
@@ -384,7 +382,10 @@
     c.closePath();
   }
 
+  // Parámetros de cámara (ajustables)
+  const CAM = { HORIZON: 0.44, HEIGHT: 82, BACK: 185, FOCAL: 0.95, ROW: 3 };
   let acc = 0, lastT = performance.now();
+  let camX = TRACK.cx, camY = TRACK.cy, ef = { x: 1, y: 0 }, es = { x: 0, y: 1 }, hY = 0, FOCAL = 600;
 
   function fixedUpdate(now) {
     let dt = (now - lastT) / 1000; lastT = now;
@@ -428,10 +429,45 @@
     };
   }
 
-  // La cámara sigue al jugador con un pequeño suavizado.
-  function followCamera(rk) {
-    camX += (rk.x - camX) * 0.18;
-    camY += (rk.y - camY) * 0.18;
+  function setupCamera(rk) {
+    ef = { x: Math.cos(rk.angle), y: Math.sin(rk.angle) };
+    es = { x: -Math.sin(rk.angle), y: Math.cos(rk.angle) };
+    camX = rk.x - ef.x * CAM.BACK;
+    camY = rk.y - ef.y * CAM.BACK;
+    hY = Math.round(ch * CAM.HORIZON);
+    FOCAL = ch * CAM.FOCAL;
+  }
+
+  function drawGround() {
+    const sky = gctx.createLinearGradient(0, 0, 0, hY);
+    sky.addColorStop(0, '#5bb8f5'); sky.addColorStop(1, '#c6ecff');
+    gctx.fillStyle = sky; gctx.fillRect(0, 0, cw, hY);
+    gctx.fillStyle = '#2f6b2f'; gctx.fillRect(0, hY, cw, ch - hY);
+    for (let y = hY + 1; y < ch; y += CAM.ROW) {
+      const p = y - hY;
+      const dist = CAM.HEIGHT * FOCAL / p;
+      const ppw = FOCAL / dist;
+      const Pcx = camX + ef.x * dist, Pcy = camY + ef.y * dist;
+      const a = ppw * es.x, c = ppw * es.y;
+      const e = cw / 2 - ppw * (es.x * Pcx + es.y * Pcy);
+      const b = ppw * ef.x, d = ppw * ef.y;
+      const f = y - ppw * (ef.x * Pcx + ef.y * Pcy);
+      gctx.save();
+      gctx.beginPath(); gctx.rect(0, y, cw, CAM.ROW); gctx.clip();
+      gctx.setTransform(a, b, c, d, e, f);
+      gctx.drawImage(MAP, 0, 0, MAP.width, MAP.height, 0, 0, TRACK.W, TRACK.H);
+      gctx.restore();
+    }
+    gctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  function project(wx, wy) {
+    const relx = wx - camX, rely = wy - camY;
+    const df = relx * ef.x + rely * ef.y;
+    if (df < 12) return null;
+    const ds = relx * es.x + rely * es.y;
+    const ppw = FOCAL / df;
+    return { sx: cw / 2 + ds * ppw, sy: hY + CAM.HEIGHT * ppw, scale: ppw, df };
   }
 
   function shade(hex, amt) {
@@ -442,53 +478,58 @@
     b = Math.max(0, Math.min(255, Math.round(b + b * amt)));
     return `rgb(${r},${g},${b})`;
   }
-  // Dibujo del kart cenital (sprite rotado) desde kartdraw.js
-  const _kd = window.KartDraw.makeKartDraw(ctx, { roundRect });
+  // Funciones de dibujo del kart (vista trasera MK64) desde kartdraw.js
+  const _kd = window.KartDraw.makeKartDraw(ctx, { roundRect, shade, charColor });
   const drawKart = _kd.drawKart;
 
-  // Todo en coordenadas de MUNDO (el ctx ya trae la transformación de cámara/zoom).
-  function drawHazard(x, y) {
+  function drawHazard(pr) {
+    const s = pr.scale;
     ctx.fillStyle = 'rgba(18,16,24,0.85)';
-    ctx.beginPath(); ctx.ellipse(x, y, 26, 18, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(pr.sx, pr.sy, s * 18, s * 7, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = 'rgba(110,100,140,0.5)';
-    ctx.beginPath(); ctx.ellipse(x - 6, y - 4, 9, 6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(pr.sx - s * 4, pr.sy - s, s * 6, s * 2.5, 0, 0, Math.PI * 2); ctx.fill();
   }
 
-  // Caja de objeto estilo SMK: panel con "?" y arcoíris animado, tumbado en el piso.
-  function drawItemBox(x, y) {
+  // Caja de objeto estilo SMK: panel plano pegado al piso, con "?" y arcoíris animado.
+  function drawItemBox(pr) {
+    const s = pr.scale;
     const t = performance.now() / 1000;
-    const hue = (t * 90 + x) % 360; // arcoíris que gira
-    const w = 26, h = 22;
+    const hue = (t * 90 + pr.sx) % 360; // arcoíris que gira
+    const w = Math.max(10, s * 17), h = w * 0.5; // rombo aplastado => parece tumbado en el suelo
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(pr.sx, pr.sy);
+    // brillo en el suelo
     ctx.fillStyle = `hsla(${hue}, 90%, 60%, 0.28)`;
-    ctx.beginPath(); ctx.ellipse(0, 0, w * 1.2, h * 1.2, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(0, 0, w * 1.15, h * 1.25, 0, 0, Math.PI * 2); ctx.fill();
+    // panel romboidal con degradado arcoíris
     const g = ctx.createLinearGradient(-w, -h, w, h);
     for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, `hsl(${(hue + i * 60) % 360}, 92%, 58%)`);
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.moveTo(0, -h); ctx.lineTo(w, 0); ctx.lineTo(0, h); ctx.lineTo(-w, 0); ctx.closePath();
     ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.stroke();
-    ctx.font = 'bold 20px Fredoka, sans-serif';
+    ctx.lineWidth = Math.max(1, s * 1.3); ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.stroke();
+    // "?" encima
+    ctx.font = `bold ${Math.round(Math.max(8, s * 10))}px Fredoka, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.4)';
-    ctx.strokeText('?', 0, 0);
-    ctx.fillStyle = '#fff'; ctx.fillText('?', 0, 0);
+    ctx.lineWidth = Math.max(1, s * 2); ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+    ctx.strokeText('?', 0, -h * 0.1);
+    ctx.fillStyle = '#fff'; ctx.fillText('?', 0, -h * 0.1);
     ctx.textBaseline = 'alphabetic';
     ctx.restore();
   }
 
-  function drawProjectile(x, y, p) {
+  function drawProjectile(pr, p) {
+    const s = pr.scale;
     if (p.type === 'missile') {
-      ctx.save(); ctx.translate(x, y);
-      ctx.fillStyle = '#e63946'; ctx.beginPath(); ctx.ellipse(0, 0, 10, 9, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#7a1d26'; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(0, 3, 5, 3.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.save(); ctx.translate(pr.sx, pr.sy - s * 6);
+      ctx.fillStyle = '#e63946'; ctx.beginPath(); ctx.ellipse(0, 0, s * 7, s * 6, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#7a1d26'; ctx.lineWidth = Math.max(1, s * 1.2); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(0, s, s * 4, s * 2.5, 0, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     } else {
-      ctx.fillStyle = 'rgba(255,180,0,0.5)'; ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#ffe066'; ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,180,0,0.5)'; ctx.beginPath(); ctx.arc(pr.sx, pr.sy - s * 5, Math.max(3, s * 4), 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffe066'; ctx.beginPath(); ctx.arc(pr.sx, pr.sy - s * 5, Math.max(2, s * 2.4), 0, Math.PI * 2); ctx.fill();
     }
   }
 
@@ -504,14 +545,16 @@
   };
   function itemSVG(id) { return ITEM_SVG[id] || ''; }
 
-  // Retícula del ataque satelital (apunta al 1er lugar), en coordenadas de mundo.
-  function drawSatellite(x, y, s) {
+  // Retícula + haz del ataque satelital (apunta al 1er lugar)
+  function drawSatellite(pr, s) {
+    const sc = pr.scale;
     const t = performance.now() / 120;
+    const near = S.clamp(1 - s.ms / 2600, 0, 1); // inminencia 0..1
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(pr.sx, pr.sy);
     ctx.strokeStyle = `rgba(255,70,90,${0.55 + 0.45 * Math.abs(Math.sin(t * 4))})`;
-    ctx.lineWidth = 2.5;
-    const r = 28 + Math.sin(t * 4) * 5;
+    ctx.lineWidth = Math.max(2, sc * 2);
+    const r = sc * (16 + Math.sin(t * 4) * 3);
     ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath();
@@ -519,23 +562,34 @@
     ctx.moveTo(0, -r * 1.35); ctx.lineTo(0, r * 1.35);
     ctx.stroke();
     ctx.restore();
+    if (near > 0.45) {
+      const bw = sc * 9 * near;
+      const grad = ctx.createLinearGradient(pr.sx, 0, pr.sx, pr.sy);
+      grad.addColorStop(0, 'rgba(255,90,110,0)');
+      grad.addColorStop(1, `rgba(255,90,110,${0.55 * near})`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(pr.sx - bw * 0.3, 0); ctx.lineTo(pr.sx + bw * 0.3, 0);
+      ctx.lineTo(pr.sx + bw, pr.sy); ctx.lineTo(pr.sx - bw, pr.sy);
+      ctx.closePath(); ctx.fill();
+    }
   }
 
   // Efectos efímeros: explosión del satélite y destello del teletransporte
-  function drawFx(x, y, f) {
-    const a = f.a;
+  function drawFx(pr, f) {
+    const sc = pr.scale, a = f.a;
     if (f.type === 'boom') {
-      const r = 16 + (1 - a) * 70;
-      ctx.strokeStyle = `rgba(255,140,60,${a})`; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+      const r = sc * (10 + (1 - a) * 42);
+      ctx.strokeStyle = `rgba(255,140,60,${a})`; ctx.lineWidth = Math.max(2, sc * 3);
+      ctx.beginPath(); ctx.arc(pr.sx, pr.sy, r, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = `rgba(255,220,120,${a * 0.6})`;
-      ctx.beginPath(); ctx.arc(x, y, r * 0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(pr.sx, pr.sy, r * 0.5, 0, Math.PI * 2); ctx.fill();
     } else {
-      ctx.save(); ctx.translate(x, y);
-      ctx.strokeStyle = `rgba(155,93,229,${a})`; ctx.lineWidth = 3;
-      for (let i = 0; i < 3; i++) { const rr = (10 + i * 12) * (1.2 - a); ctx.beginPath(); ctx.ellipse(0, 0, rr, rr * 1.2, 0, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.save(); ctx.translate(pr.sx, pr.sy);
+      ctx.strokeStyle = `rgba(155,93,229,${a})`; ctx.lineWidth = Math.max(2, sc * 2.5);
+      for (let i = 0; i < 3; i++) { const rr = sc * (6 + i * 8) * (1.2 - a); ctx.beginPath(); ctx.ellipse(0, 0, rr, rr * 1.2, 0, 0, Math.PI * 2); ctx.stroke(); }
       ctx.fillStyle = `rgba(120,230,255,${a})`;
-      ctx.beginPath(); ctx.arc(0, 0, 7 * a, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, sc * 4 * a, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
   }
@@ -592,6 +646,16 @@
     });
   }
 
+  // --- animación de inclinación (banking) al girar, estilo MK64 ---
+  const leanState = {};   // id -> inclinación suavizada (-1..1)
+  const prevAngById = {}; // id -> último ángulo visto
+  function smoothLean(id, target) {
+    const cur = leanState[id] || 0;
+    const next = cur + (Math.max(-1, Math.min(1, target)) - cur) * 0.18;
+    leanState[id] = next;
+    return next;
+  }
+
   function frameLoop(now) {
     requestAnimationFrame(frameLoop);
     if (!$('screen-race').classList.contains('active')) return;
@@ -599,43 +663,46 @@
     fixedUpdate(now);
     updateCountdownOverlay();
     const rk = renderedSelf() || { x: TRACK.cx - 80, y: TRACK.cy - (TRACK.ryOut + TRACK.ryIn) / 2, angle: 0 };
-    followCamera(rk);
-
-    // Fondo (césped) y luego el mundo con la transformación de cámara/zoom.
+    setupCamera(rk);
+    drawGround();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(ground, 0, 0, cw * dpr, ch * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cw, ch);
-    ctx.fillStyle = '#3f8140';
-    ctx.fillRect(0, 0, cw, ch);
-    ctx.save();
-    ctx.translate(cw / 2, ch / 2);
-    ctx.scale(ZOOM, ZOOM);
-    ctx.translate(-camX, -camY);
-    ctx.drawImage(MAP, 0, 0, MAP.width, MAP.height, 0, 0, TRACK.W, TRACK.H);
 
+    const frame = Math.floor(performance.now() / 120) % 2;
     const renderTime = performance.now() - INTERP_MS;
     const flagOf = {};
     if (lastSnap) lastSnap.players.forEach((p) => { flagOf[p.id] = { gun: p.gun, shield: p.shield, boost: p.boost, stun: p.stun }; });
-
-    // Capa suelo: aceite, cajas de objeto, proyectiles
-    if (lastSnap && lastSnap.hz) lastSnap.hz.forEach((h) => drawHazard(h.x, h.y));
-    if (lastSnap && lastSnap.items) lastSnap.items.forEach((b) => drawItemBox(b.x, b.y));
-    if (lastSnap && lastSnap.proj) lastSnap.proj.forEach((p) => drawProjectile(p.x, p.y, p));
-
-    // Karts (otros primero, tú encima)
+    const list = [];
+    if (lastSnap && lastSnap.hz) lastSnap.hz.forEach((h) => { const pr = project(h.x, h.y); if (pr) list.push({ df: pr.df, fn: () => drawHazard(pr) }); });
+    if (lastSnap && lastSnap.items) lastSnap.items.forEach((b) => { const pr = project(b.x, b.y); if (pr) list.push({ df: pr.df, fn: () => drawItemBox(pr) }); });
+    if (lastSnap && lastSnap.proj) lastSnap.proj.forEach((p) => { const pr = project(p.x, p.y); if (pr) list.push({ df: pr.df, fn: () => drawProjectile(pr, p) }); });
+    if (lastSnap && lastSnap.sat) lastSnap.sat.forEach((s) => { const pr = project(s.x, s.y); if (pr) list.push({ df: pr.df, fn: () => drawSatellite(pr, s) }); });
+    if (lastSnap && lastSnap.fx) lastSnap.fx.forEach((f) => { const pr = project(f.x, f.y); if (pr) list.push({ df: pr.df, fn: () => drawFx(pr, f) }); });
     if (lastSnap) {
       lastSnap.players.forEach((p) => {
         if (p.id === me.id) return;
         const pos = interpolated(p.id, renderTime); if (!pos) return;
-        drawKart(pos.x, pos.y, pos.angle, charOf(p.id), nameOf(p.id), false, flagOf[p.id]);
+        const pr = project(pos.x, pos.y); if (!pr) return;
+        const da = S.normAngle(pos.angle - (prevAngById[p.id] != null ? prevAngById[p.id] : pos.angle));
+        prevAngById[p.id] = pos.angle;
+        const lean = smoothLean(p.id, da * 26);
+        const rel = S.normAngle(pos.angle - Math.atan2(ef.y, ef.x));
+        list.push({ df: pr.df, fn: () => drawKart(pr, charOf(p.id), nameOf(p.id), false, frame, flagOf[p.id], lean, rel) });
       });
     }
-    if (myKart) drawKart(rk.x, rk.y, rk.angle, me.charId, me.name, true, flagOf[me.id]);
-
-    // Capa superior: retícula satelital y efectos
-    if (lastSnap && lastSnap.sat) lastSnap.sat.forEach((s) => drawSatellite(s.x, s.y, s));
-    if (lastSnap && lastSnap.fx) lastSnap.fx.forEach((f) => drawFx(f.x, f.y, f));
-
-    ctx.restore();
+    if (myKart) {
+      const pr = project(rk.x, rk.y);
+      const steer = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+      const lean = smoothLean(me.id, steer);
+      // Tu cámara va pegada detrás (rel≈0): se sesga según el volante para que al
+      // girar veas tu kart ladearse (3/4) en vez de siempre de espaldas.
+      const rel = S.normAngle(rk.angle - Math.atan2(ef.y, ef.x) + lean * 0.9);
+      if (pr) list.push({ df: pr.df, fn: () => drawKart(pr, me.charId, me.name, true, frame, flagOf[me.id], lean, rel) });
+    }
+    list.sort((a, b) => b.df - a.df);
+    list.forEach((k) => k.fn());
     updateHud();
   }
   resizeCanvas();
