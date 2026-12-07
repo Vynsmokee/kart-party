@@ -159,7 +159,7 @@ input[type="text"]:focus { border-color: var(--accent2); }
 .hud-time { font-family: 'Press Start 2P', monospace; font-size: 16px; color: var(--accent2); }
 
 .leaderboard {
-  position: absolute; bottom: 14px; left: 14px;
+  position: absolute; top: 62px; right: 14px;
   background: rgba(20,14,28,0.72); border-radius: 14px; padding: 8px 12px;
   min-width: 170px; font-size: 13px;
 }
@@ -167,13 +167,28 @@ input[type="text"]:focus { border-color: var(--accent2); }
 .lb-row .lb-pos { color: var(--gold); width: 18px; font-weight: 700; }
 .lb-row.me { color: var(--accent2); font-weight: 700; }
 
+/* Posición en vivo, grande, abajo a la izquierda */
+.place-big {
+  position: absolute; bottom: 12px; left: 16px;
+  display: flex; align-items: flex-end; gap: 1px;
+  font-family: 'Press Start 2P', monospace; line-height: 1;
+  color: var(--ink); text-shadow: 0 5px 0 #0008, 0 0 20px rgba(0,0,0,.5);
+}
+.place-big .pb-num { font-size: 68px; }
+.place-big .pb-ord { font-size: 28px; margin-bottom: 6px; }
+.place-big .pb-total { font-family: 'Fredoka', sans-serif; font-size: 15px; font-weight: 700; color: var(--muted); margin: 0 0 8px 8px; text-shadow: 0 2px 0 #0007; }
+.place-big.p1 { color: var(--gold); }
+.place-big.p2 { color: #d4dae4; }
+.place-big.p3 { color: #e7a874; }
+
 .item-slot {
   position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
   background: rgba(20,14,28,0.72); border-radius: 16px; padding: 8px 10px 6px;
   width: 112px; text-align: center; border: 2px solid rgba(255,255,255,0.12);
 }
 .item-slot.has { border-color: var(--gold); }
-.item-icon { font-size: 36px; line-height: 1; height: 40px; }
+.item-icon { height: 40px; display: flex; align-items: center; justify-content: center; }
+.item-icon svg { width: 40px; height: 40px; display: block; filter: drop-shadow(0 2px 3px rgba(0,0,0,.4)); }
 .item-name { font-size: 12px; font-weight: 600; margin-top: 2px; color: var(--gold); min-height: 15px; }
 .item-hint { font-size: 9px; color: var(--muted); margin-top: 2px; }
 .mc-btn.use { width: 86px; height: 86px; border-radius: 50%; font-size: 16px; font-weight: 700; background: rgba(255,112,166,0.35); border-color: var(--accent); color: #fff; }
@@ -220,4 +235,9 @@ input[type="text"]:focus { border-color: var(--accent2); }
   .logo { font-size: 24px; }
   .char-picker { grid-template-columns: repeat(4, 1fr); }
   .podium-col { width: 104px; }
+  /* En móvil, sube el indicador para no chocar con los controles táctiles */
+  .place-big { bottom: auto; top: 70px; left: 14px; }
+  .place-big .pb-num { font-size: 46px; }
+  .place-big .pb-ord { font-size: 20px; }
+  .leaderboard { top: 62px; right: 10px; min-width: 128px; font-size: 11px; }
 }

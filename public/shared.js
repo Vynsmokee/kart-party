@@ -163,13 +163,16 @@
     return c ? c.name : 'Jugador';
   }
 
-  // Objetos / armas (creativos, no de Mario Kart)
+  // Objetos / armas (creativos, no de Mario Kart). Los iconos se dibujan como SVG
+  // en el cliente (ver itemSVG en game.js); aquí solo nombre y descripción.
   const ITEMS = {
-    gun: { name: 'Metralletas', icon: '🔫', desc: 'Se montan a los lados y disparan al frente; ralentizan al que peguen' },
-    missile: { name: 'Misil', icon: '🚀', desc: 'Proyectil tipo caparazón que hace trompo al impactar' },
-    shield: { name: 'Escudo', icon: '🛡️', desc: 'Burbuja que bloquea todo por unos segundos' },
-    nitro: { name: 'Nitro', icon: '💨', desc: 'Acelerón turbo' },
-    oil: { name: 'Aceite', icon: '🛢️', desc: 'Suelta una mancha detrás; quien la pisa hace trompo' },
+    gun: { name: 'Metralletas', desc: 'Se montan a los lados y disparan al frente; ralentizan al que peguen' },
+    missile: { name: 'Misil', desc: 'Proyectil tipo caparazón que hace trompo al impactar' },
+    shield: { name: 'Escudo', desc: 'Burbuja que bloquea todo por unos segundos' },
+    nitro: { name: 'Nitro', desc: 'Acelerón turbo' },
+    oil: { name: 'Aceite', desc: 'Suelta una mancha detrás; quien la pisa hace trompo' },
+    satellite: { name: 'Satélite', desc: 'Ataque orbital que cae sobre el 1er lugar y lo fulmina' },
+    teleport: { name: 'Teleport', desc: 'Intercambia tu posición con uno de los 3 primeros' },
   };
 
   const api = {

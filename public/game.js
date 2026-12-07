@@ -482,6 +482,67 @@
     }
   }
 
+  // --- Iconos SVG de los objetos (reemplazan a los emojis) ---
+  const ITEM_SVG = {
+    gun: `<svg viewBox="0 0 48 48"><defs><linearGradient id="is-gun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab4c4"/><stop offset="1" stop-color="#3a3f4b"/></linearGradient></defs><rect x="6" y="30" width="36" height="9" rx="3" fill="#2b2f3a"/><rect x="9" y="10" width="7" height="24" rx="2.5" fill="url(#is-gun)"/><rect x="32" y="10" width="7" height="24" rx="2.5" fill="url(#is-gun)"/><rect x="10.5" y="5" width="4" height="8" rx="2" fill="#e4e8ef"/><rect x="33.5" y="5" width="4" height="8" rx="2" fill="#e4e8ef"/><circle cx="24" cy="35" r="3" fill="#8d99ae"/></svg>`,
+    missile: `<svg viewBox="0 0 48 48"><defs><linearGradient id="is-mis" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff9e7d"/><stop offset="1" stop-color="#e63946"/></linearGradient></defs><path d="M24 3c6 5 9 13 9 21 0 5-2 9-4 12H19c-2-3-4-7-4-12 0-8 3-16 9-21z" fill="url(#is-mis)" stroke="#7a1d26" stroke-width="1.5"/><circle cx="24" cy="18" r="4.2" fill="#fff" opacity=".92"/><path d="M15 31l-5 8 7-3zM33 31l5 8-7-3z" fill="#ffd166" stroke="#b9892a" stroke-width="1"/><path d="M20 40h8l-4 6z" fill="#ff7b00"/></svg>`,
+    shield: `<svg viewBox="0 0 48 48"><defs><linearGradient id="is-sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9fe0ff"/><stop offset="1" stop-color="#3a9bd6"/></linearGradient></defs><path d="M24 4l16 6v11c0 11-7 19-16 23C15 40 8 32 8 21V10z" fill="url(#is-sh)" stroke="#2b6f99" stroke-width="2"/><path d="M16 23l6 6 10-13" stroke="#fff" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    nitro: `<svg viewBox="0 0 48 48"><defs><linearGradient id="is-ni" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3b0"/><stop offset=".5" stop-color="#ffd166"/><stop offset="1" stop-color="#ff7b00"/></linearGradient></defs><path d="M24 3c3 8-2 11 1 16 2-2 3-5 3-8 5 5 8 12 8 18 0 9-6 15-16 15S4 38 4 29c0-4 2-8 5-11 1 4 3 6 6 7-2-8 4-15 9-22z" fill="url(#is-ni)"/><path d="M24 25c2 3 4 6 4 9 0 4-2 7-4 7s-4-3-4-7c0-3 2-6 4-9z" fill="#4cc9f0"/></svg>`,
+    oil: `<svg viewBox="0 0 48 48"><ellipse cx="24" cy="41" rx="18" ry="5" fill="#15121c"/><path d="M24 5c6 10 12 16 12 23a12 12 0 01-24 0C12 21 18 15 24 5z" fill="#2b2833" stroke="#000" stroke-width="1.5"/><ellipse cx="19" cy="23" rx="3.5" ry="5.5" fill="#7a7a8c" opacity=".7"/></svg>`,
+    satellite: `<svg viewBox="0 0 48 48"><path d="M8 42l16-18 16 18z" fill="#ff5d73" opacity=".22"/><line x1="24" y1="23" x2="24" y2="43" stroke="#ff5d73" stroke-width="3" stroke-linecap="round"/><rect x="4" y="10" width="12" height="8" rx="1.5" fill="#4cc9f0" stroke="#2b6f99" stroke-width="1.5"/><rect x="32" y="10" width="12" height="8" rx="1.5" fill="#4cc9f0" stroke="#2b6f99" stroke-width="1.5"/><rect x="18.5" y="7" width="11" height="13" rx="2.5" fill="#dfe3ea" stroke="#5a6472" stroke-width="1.5"/><circle cx="24" cy="13.5" r="2.6" fill="#ff5d73"/></svg>`,
+    teleport: `<svg viewBox="0 0 48 48"><defs><radialGradient id="is-tp"><stop offset="0" stop-color="#241c34"/><stop offset=".55" stop-color="#9b5de5"/><stop offset="1" stop-color="#4cc9f0"/></radialGradient></defs><ellipse cx="24" cy="24" rx="17" ry="19" fill="url(#is-tp)" stroke="#c79bff" stroke-width="2"/><ellipse cx="24" cy="24" rx="8.5" ry="10.5" fill="#140f20"/><path d="M31 14a13 14 0 00-15 2" stroke="#fff" stroke-width="2.5" fill="none" stroke-linecap="round"/><path d="M17 34a13 14 0 0015-2" stroke="#fff" stroke-width="2.5" fill="none" stroke-linecap="round"/><path d="M15 15l0-5 5 2z" fill="#fff"/><path d="M33 33l0 5-5-2z" fill="#fff"/></svg>`,
+  };
+  function itemSVG(id) { return ITEM_SVG[id] || ''; }
+
+  // Retícula + haz del ataque satelital (apunta al 1er lugar)
+  function drawSatellite(pr, s) {
+    const sc = pr.scale;
+    const t = performance.now() / 120;
+    const near = S.clamp(1 - s.ms / 2600, 0, 1); // inminencia 0..1
+    ctx.save();
+    ctx.translate(pr.sx, pr.sy);
+    ctx.strokeStyle = `rgba(255,70,90,${0.55 + 0.45 * Math.abs(Math.sin(t * 4))})`;
+    ctx.lineWidth = Math.max(2, sc * 2);
+    const r = sc * (16 + Math.sin(t * 4) * 3);
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-r * 1.35, 0); ctx.lineTo(r * 1.35, 0);
+    ctx.moveTo(0, -r * 1.35); ctx.lineTo(0, r * 1.35);
+    ctx.stroke();
+    ctx.restore();
+    if (near > 0.45) {
+      const bw = sc * 9 * near;
+      const grad = ctx.createLinearGradient(pr.sx, 0, pr.sx, pr.sy);
+      grad.addColorStop(0, 'rgba(255,90,110,0)');
+      grad.addColorStop(1, `rgba(255,90,110,${0.55 * near})`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(pr.sx - bw * 0.3, 0); ctx.lineTo(pr.sx + bw * 0.3, 0);
+      ctx.lineTo(pr.sx + bw, pr.sy); ctx.lineTo(pr.sx - bw, pr.sy);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+
+  // Efectos efímeros: explosión del satélite y destello del teletransporte
+  function drawFx(pr, f) {
+    const sc = pr.scale, a = f.a;
+    if (f.type === 'boom') {
+      const r = sc * (10 + (1 - a) * 42);
+      ctx.strokeStyle = `rgba(255,140,60,${a})`; ctx.lineWidth = Math.max(2, sc * 3);
+      ctx.beginPath(); ctx.arc(pr.sx, pr.sy, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = `rgba(255,220,120,${a * 0.6})`;
+      ctx.beginPath(); ctx.arc(pr.sx, pr.sy, r * 0.5, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.save(); ctx.translate(pr.sx, pr.sy);
+      ctx.strokeStyle = `rgba(155,93,229,${a})`; ctx.lineWidth = Math.max(2, sc * 2.5);
+      for (let i = 0; i < 3; i++) { const rr = sc * (6 + i * 8) * (1.2 - a); ctx.beginPath(); ctx.ellipse(0, 0, rr, rr * 1.2, 0, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.fillStyle = `rgba(120,230,255,${a})`;
+      ctx.beginPath(); ctx.arc(0, 0, sc * 4 * a, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+
   function interpolated(id, renderTime) {
     let s0 = null, s1 = null;
     for (let i = snapshots.length - 1; i >= 0; i--) {
@@ -503,9 +564,9 @@
   function updateHud() {
     if (!lastSnap) return;
     const self = lastSnap.players.find((p) => p.id === me.id);
-    if (self) { $('hud-lap').textContent = self.lap; $('hud-pos').textContent = self.place || '-'; }
+    if (self) $('hud-lap').textContent = self.lap;
     const it = self && self.item ? S.ITEMS[self.item] : null;
-    $('item-icon').textContent = it ? it.icon : '';
+    $('item-icon').innerHTML = it ? itemSVG(self.item) : '';
     $('item-name').textContent = it ? it.name : 'Sin objeto';
     $('item-slot').classList.toggle('has', !!it);
     const elapsed = raceTimeBase + (performance.now() - raceTimeAt);
@@ -515,6 +576,15 @@
       if (a.finished) return -1; if (b.finished) return 1;
       return b.progress - a.progress;
     });
+    // Posición en vivo (por progreso): HUD pequeño + indicador grande abajo-izquierda
+    const myIdx = ord.findIndex((p) => p.id === me.id);
+    const place = myIdx >= 0 ? myIdx + 1 : null;
+    $('hud-pos').textContent = place || '-';
+    const pb = $('place-big');
+    if (place) {
+      pb.innerHTML = `<span class="pb-num">${place}</span><span class="pb-ord">º</span><span class="pb-total">/ ${ord.length}</span>`;
+      pb.className = 'place-big ' + (place <= 3 ? 'p' + place : 'pn');
+    } else { pb.innerHTML = ''; pb.className = 'place-big'; }
     const lb = $('leaderboard');
     lb.innerHTML = '';
     ord.forEach((p, i) => {
@@ -556,6 +626,8 @@
     if (lastSnap && lastSnap.hz) lastSnap.hz.forEach((h) => { const pr = project(h.x, h.y); if (pr) list.push({ df: pr.df, fn: () => drawHazard(pr) }); });
     if (lastSnap && lastSnap.items) lastSnap.items.forEach((b) => { const pr = project(b.x, b.y); if (pr) list.push({ df: pr.df, fn: () => drawItemBox(pr) }); });
     if (lastSnap && lastSnap.proj) lastSnap.proj.forEach((p) => { const pr = project(p.x, p.y); if (pr) list.push({ df: pr.df, fn: () => drawProjectile(pr, p) }); });
+    if (lastSnap && lastSnap.sat) lastSnap.sat.forEach((s) => { const pr = project(s.x, s.y); if (pr) list.push({ df: pr.df, fn: () => drawSatellite(pr, s) }); });
+    if (lastSnap && lastSnap.fx) lastSnap.fx.forEach((f) => { const pr = project(f.x, f.y); if (pr) list.push({ df: pr.df, fn: () => drawFx(pr, f) }); });
     if (lastSnap) {
       lastSnap.players.forEach((p) => {
         if (p.id === me.id) return;

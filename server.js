@@ -102,8 +102,11 @@ function newRoom(code) {
     items: [],
     projectiles: [],
     hazards: [],
+    strikes: [],   // ataques satelitales en vuelo (apuntan al 1er lugar)
+    fx: [],        // efectos efímeros (explosiones, teletransportes) para el cliente
     projSeq: 0,
     hazSeq: 0,
+    strikeSeq: 0,
   };
 }
 
@@ -193,6 +196,8 @@ function startRace(room) {
   room.items = ITEM_BOXES.map((b, idx) => ({ id: 'box' + idx, x: b.x, y: b.y, active: true, respawnAt: 0 }));
   room.projectiles = [];
   room.hazards = [];
+  room.strikes = [];
+  room.fx = [];
   room.state = 'countdown';
   room.countdownEnd = Date.now() + COUNTDOWN_MS;
   room.raceStart = 0;
@@ -237,8 +242,50 @@ function finishRace(room) {
 function dist2(ax, ay, bx, by) { const dx = ax - bx, dy = ay - by; return dx * dx + dy * dy; }
 
 function randomItem() {
-  const bag = ['gun', 'gun', 'missile', 'missile', 'oil', 'oil', 'shield', 'shield', 'nitro', 'nitro'];
+  const bag = [
+    'gun', 'gun', 'missile', 'missile', 'oil', 'oil', 'shield', 'shield', 'nitro', 'nitro',
+    'satellite', 'teleport', // más raros: una entrada cada uno
+  ];
   return bag[(Math.random() * bag.length) | 0];
+}
+
+// Orden de carrera en vivo: terminados primero (por puesto), resto por progreso.
+function raceOrder(room) {
+  const ps = [...room.players.values()];
+  ps.sort((a, b) => {
+    if (a.finished && b.finished) return a.place - b.place;
+    if (a.finished) return -1;
+    if (b.finished) return 1;
+    return b.progress - a.progress;
+  });
+  return ps;
+}
+
+// Efecto efímero (explosión / teletransporte) que el cliente dibuja y se autodestruye.
+function pushFx(room, type, x, y) {
+  const dur = type === 'boom' ? 750 : 600;
+  room.fx.push({ type, x, y, dur, until: Date.now() + dur });
+}
+
+// Satélite: marca al líder actual; impacta tras un aviso y le hace un trompo brutal.
+function launchSatellite(room, p) {
+  const leader = raceOrder(room).find((q) => !q.finished);
+  if (!leader) return;
+  room.strikeSeq += 1;
+  room.strikes.push({ id: 'st' + room.strikeSeq, targetId: leader.id, owner: p.id, impactAt: Date.now() + 2600 });
+}
+
+// Teletransportador: intercambia el estado de carrera con uno de los 3 primeros.
+function doTeleport(room, p) {
+  const top3 = raceOrder(room).filter((q) => !q.finished).slice(0, 3);
+  const cands = top3.filter((q) => q.id !== p.id);
+  if (!cands.length) return;
+  const target = cands[(Math.random() * cands.length) | 0];
+  for (const f of ['x', 'y', 'angle', 'speed', 'progress', 'prevAng']) {
+    const t = p[f]; p[f] = target[f]; target[f] = t;
+  }
+  pushFx(room, 'tp', p.x, p.y);
+  pushFx(room, 'tp', target.x, target.y);
 }
 
 function spawnProjectile(room, p, type) {
@@ -290,6 +337,8 @@ function useItem(room, p) {
   else if (it === 'shield') p.shieldUntil = now + 4500;
   else if (it === 'nitro') { p.boostUntil = now + 2200; p.speed = Math.max(p.speed, K.MAX_SPEED * 1.5); }
   else if (it === 'oil') dropOil(room, p);
+  else if (it === 'satellite') launchSatellite(room, p);
+  else if (it === 'teleport') doTeleport(room, p);
   p.item = null;
 }
 
@@ -367,6 +416,22 @@ function updateCombat(room, now) {
     haz.push(hz);
   }
   room.hazards = haz;
+
+  // Ataque satelital: cuando llega la hora, cae sobre el líder (ignora escudo).
+  const strikesAlive = [];
+  for (const st of room.strikes) {
+    const target = room.players.get(st.targetId);
+    if (!target || target.finished) continue; // el objetivo se fue o ya terminó
+    if (now >= st.impactAt) {
+      target.stunUntil = now + 1900;
+      target.speed *= 0.2;
+      pushFx(room, 'boom', target.x, target.y);
+    } else {
+      strikesAlive.push(st);
+    }
+  }
+  room.strikes = strikesAlive;
+  room.fx = room.fx.filter((f) => f.until > now);
 }
 
 // IA de bot: persecución pura siguiendo el óvalo en sentido horario
@@ -451,6 +516,11 @@ setInterval(() => {
       items: room.items.filter((b) => b.active).map((b) => ({ x: b.x, y: b.y })),
       proj: room.projectiles.map((pr) => ({ x: Math.round(pr.x), y: Math.round(pr.y), angle: Math.round(pr.angle * 100) / 100, type: pr.type })),
       hz: room.hazards.map((h) => ({ x: Math.round(h.x), y: Math.round(h.y) })),
+      sat: room.strikes.map((st) => {
+        const t = room.players.get(st.targetId);
+        return t ? { x: Math.round(t.x), y: Math.round(t.y), ms: st.impactAt - now } : null;
+      }).filter(Boolean),
+      fx: room.fx.map((f) => ({ type: f.type, x: f.x, y: f.y, a: Math.max(0, (f.until - now) / f.dur) })),
     };
     io.to(room.code).emit('snapshot', snap);
   }
