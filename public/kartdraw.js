@@ -92,7 +92,7 @@
       flags = flags || {};
       rel = rel || 0;
       const s = pr.scale, bx = pr.sx, by = pr.sy;
-      const w = s * 52, h = w;        // frame cuadrado
+      const w = s * 36, h = w;        // frame cuadrado
       const ANCHOR = 0.80;            // fracción del sprite por encima del punto de contacto
       const color = colorFor(charId);
       const sh = ensure(color);
