@@ -65,6 +65,14 @@ const TICK_MS = 1000 / 30;
 const COUNTDOWN_MS = 3500;
 const RACE_HARD_LIMIT_MS = 4 * 60 * 1000; // corta la carrera pase lo que pase
 const FINISH_GRACE_MS = 45 * 1000; // tras el 1º en meta, el resto tiene este tiempo
+const DISCONNECT_GRACE_MS = 30 * 1000; // margen para reconectar sin perder la plaza
+
+// Busca un jugador por su token persistente (para reclamar la plaza al reconectar).
+function findByToken(room, token) {
+  if (!token) return null;
+  for (const p of room.players.values()) if (p.token === token) return p;
+  return null;
+}
 
 // code -> room
 const rooms = new Map();
@@ -109,15 +117,17 @@ const ITEM_BOXES = [];
   });
 });
 
-function newPlayer(id, charId, isBot = false) {
+function newPlayer(id, charId, isBot = false, token = null) {
   const cid = charId || 'sparquis';
   return {
     id,
+    token,
     name: charName(cid),
     charId: cid,
     ready: !!isBot,
     isBot: !!isBot,
     connected: true,
+    disconnectAt: 0,
     botSkill: 0.8 + Math.random() * 0.16,
     botLane: (Math.random() * 2 - 1) * 90,
     // estado físico
@@ -457,7 +467,7 @@ io.on('connection', (socket) => {
     const code = roomCode();
     const room = newRoom(code);
     rooms.set(code, room);
-    const p = newPlayer(socket.id, data && data.charId);
+    const p = newPlayer(socket.id, data && data.charId, false, data && data.token);
     room.players.set(socket.id, p);
     room.hostId = socket.id;
     joinedCode = code;
@@ -468,11 +478,37 @@ io.on('connection', (socket) => {
 
   socket.on('joinRoom', (data, cb) => {
     const code = (data && data.code ? String(data.code) : '').toUpperCase().trim();
+    const token = data && data.token;
     const room = rooms.get(code);
     if (!room) return cb && cb({ ok: false, error: 'La sala no existe' });
+
+    // Reconexión: si ya hay un jugador con este token, reclama su plaza con el id nuevo.
+    const existing = findByToken(room, token);
+    if (existing) {
+      const oldId = existing.id;
+      if (oldId !== socket.id) {
+        room.players.delete(oldId);
+        existing.id = socket.id;
+        room.players.set(socket.id, existing);
+        if (room.hostId === oldId) room.hostId = socket.id;
+      }
+      existing.connected = true;
+      existing.disconnectAt = 0;
+      if (data && data.charId && room.state === 'lobby') {
+        existing.charId = data.charId;
+        existing.name = charName(data.charId);
+      }
+      joinedCode = code;
+      socket.join(code);
+      if (cb) cb({ ok: true, code, youId: socket.id, room: lobbyView(room) });
+      emitLobby(room);
+      return;
+    }
+
+    // Jugador nuevo: solo en lobby y con hueco.
     if (room.state !== 'lobby') return cb && cb({ ok: false, error: 'La carrera ya empezó' });
     if (room.players.size >= 10) return cb && cb({ ok: false, error: 'Sala llena (máx. 10)' });
-    const p = newPlayer(socket.id, data && data.charId);
+    const p = newPlayer(socket.id, data && data.charId, false, token);
     room.players.set(socket.id, p);
     if (!room.hostId) room.hostId = socket.id;
     joinedCode = code;
@@ -574,26 +610,38 @@ io.on('connection', (socket) => {
     if (p) p.useReq = true;
   });
 
+  function removePlayer(room, id) {
+    room.players.delete(id);
+    if (room.players.size === 0) { rooms.delete(room.code); return; }
+    if (room.hostId === id) room.hostId = room.players.keys().next().value;
+    if (room.state === 'racing') {
+      const players = [...room.players.values()];
+      if (players.length > 0 && players.every((p) => p.finished)) { finishRace(room); return; }
+    }
+    emitLobby(room);
+  }
+
   socket.on('disconnect', () => {
     const room = currentRoom();
     if (!room) return;
-    room.players.delete(socket.id);
-    if (room.players.size === 0) {
-      rooms.delete(room.code);
+    const p = room.players.get(socket.id);
+    if (!p) return;
+    // En carrera/cuenta atrás: deja un margen para reconectar antes de sacarlo.
+    if (room.state === 'countdown' || room.state === 'racing') {
+      p.connected = false;
+      p.disconnectAt = Date.now();
+      emitLobby(room);
+      const deadId = socket.id, tok = p.token;
+      setTimeout(() => {
+        const r = rooms.get(room.code);
+        if (!r) return;
+        const cur = r.players.get(deadId);
+        if (!cur || cur.connected || (tok && cur.token !== tok)) return; // reconectó: no borrar
+        removePlayer(r, deadId);
+      }, DISCONNECT_GRACE_MS);
       return;
     }
-    if (room.hostId === socket.id) {
-      room.hostId = room.players.keys().next().value;
-    }
-    // Si en carrera quedan todos terminados tras la salida, cierra
-    if (room.state === 'racing') {
-      const players = [...room.players.values()];
-      if (players.length > 0 && players.every((p) => p.finished)) {
-        finishRace(room);
-        return;
-      }
-    }
-    emitLobby(room);
+    removePlayer(room, socket.id);
   });
 });
 

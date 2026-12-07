@@ -5,8 +5,12 @@
   const socket = io();
 
   // ---------- Estado ----------
+  // Token persistente: identifica al jugador aunque el socket se reconecte con otro id.
+  let token = localStorage.getItem('kp_token');
+  if (!token) { token = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('kp_token', token); }
   const me = { id: null, name: '', charId: 'sparquis' };
   let room = null;
+  let myRoomCode = null;
   let isHost = false;
 
   const INTERP_MS = 100;
@@ -82,7 +86,7 @@
 
   $('btn-create').addEventListener('click', () => {
     readEntry();
-    socket.emit('createRoom', { charId: me.charId }, (res) => {
+    socket.emit('createRoom', { charId: me.charId, token }, (res) => {
       if (res && res.ok) enterRoom(res);
     });
   });
@@ -92,7 +96,7 @@
     readEntry();
     const code = (codeInput.value || '').trim().toUpperCase();
     if (code.length < 4) { $('join-error').textContent = 'Escribe un código de 4 letras'; return; }
-    socket.emit('joinRoom', { code, charId: me.charId }, (res) => {
+    socket.emit('joinRoom', { code, charId: me.charId, token }, (res) => {
       if (res && res.ok) enterRoom(res);
       else $('join-error').textContent = (res && res.error) || 'No se pudo unir';
     });
@@ -101,6 +105,7 @@
   function enterRoom(res) {
     me.id = res.youId;
     room = res.room;
+    myRoomCode = res.code;
     history.replaceState(null, '', '?room=' + res.code);
     renderLobby();
     show('screen-lobby');
@@ -627,6 +632,13 @@
     $('podium-hint').textContent = isHost ? '' : 'El anfitrión puede volver al lobby.';
   }
 
+  // Reconexión: al recuperar la conexión, vuelve a reclamar la plaza en la sala.
+  socket.on('connect', () => {
+    if (myRoomCode) {
+      socket.emit('joinRoom', { code: myRoomCode, charId: me.charId, token }, (res) => {
+        if (res && res.ok) { me.id = res.youId; room = res.room; }
+      });
+    }
+  });
   socket.on('disconnect', () => {});
-  socket.on('connect', () => {});
 })();
