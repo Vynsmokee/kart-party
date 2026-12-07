@@ -7,18 +7,19 @@
   const TAU = Math.PI * 2;
 
   // Mundo y pista ovalada (anillo entre elipse exterior e interior)
+  // Pista grande: el perímetro es ~2x el original, así que cada vuelta dura el doble.
   const TRACK = {
-    W: 1600,
-    H: 1000,
-    cx: 800,
-    cy: 500,
-    rxOut: 680,
-    ryOut: 400,
-    rxIn: 380,
-    ryIn: 160,
+    W: 2880,
+    H: 1800,
+    cx: 1440,
+    cy: 900,
+    rxOut: 1280,
+    ryOut: 760,
+    rxIn: 820,
+    ryIn: 400,
     totalLaps: 3,
     // Línea de meta arriba al centro (decorativa; la lógica usa el ángulo acumulado)
-    finishX: 800,
+    finishX: 1440,
   };
 
   // Constantes de kart (arcade)
@@ -132,11 +133,15 @@
   }
 
   function makeSpawn(index) {
-    // Rejilla de salida en la recta superior, justo antes de la meta
+    // Rejilla de salida en la recta superior, justo antes de la meta.
+    // Se ancla al óvalo (no a números fijos) para adaptarse al tamaño de la pista.
+    // El espaciado es constante porque los karts miden lo mismo, no escalan con el mapa.
     const col = index % 3;
     const row = Math.floor(index / 3);
-    const x = 720 - col * 46 - row * 10;
-    const y = 180 + (index % 2) * 60 + (col === 1 ? 0 : 8);
+    const bandMid = TRACK.cy - (TRACK.ryOut + TRACK.ryIn) / 2; // centro del anillo arriba
+    const bandH = TRACK.ryOut - TRACK.ryIn;                    // ancho del anillo en Y
+    const x = TRACK.cx - 80 - col * 46 - row * 10;
+    const y = bandMid - bandH * 0.18 + (index % 2) * 60 + (col === 1 ? 0 : 8);
     return { x, y, angle: 0 };
   }
 
