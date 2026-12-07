@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Kart Party</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Press+Start+2P&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- PANTALLA: entrada -->
+  <section id="screen-join" class="screen active">
+    <div class="panel">
+      <h1 class="logo">KART<span>PARTY</span></h1>
+      <p class="sub">Carreras en tiempo real con los amigos</p>
+
+      <div class="field">
+        <span>Elige tu personaje</span>
+        <div id="char-picker" class="char-picker"></div>
+      </div>
+
+      <div class="join-actions">
+        <button id="btn-create" class="btn primary">Crear sala</button>
+        <div class="or">o</div>
+        <div class="join-row">
+          <input id="inp-code" type="text" maxlength="4" placeholder="CÓDIGO" class="code-input" autocomplete="off" />
+          <button id="btn-join" class="btn">Unirse</button>
+        </div>
+      </div>
+      <p id="join-error" class="error"></p>
+    </div>
+  </section>
+
+  <!-- PANTALLA: lobby -->
+  <section id="screen-lobby" class="screen">
+    <div class="panel wide">
+      <div class="lobby-head">
+        <div>
+          <p class="muted">Código de sala</p>
+          <h2 id="lobby-code" class="room-code">----</h2>
+        </div>
+        <button id="btn-copy" class="btn small">Copiar enlace</button>
+      </div>
+
+      <div class="field">
+        <span>Cambiar personaje</span>
+        <div id="lobby-char-picker" class="char-picker small"></div>
+      </div>
+
+      <h3 class="section-title">Jugadores</h3>
+      <div id="player-list" class="player-list"></div>
+
+      <div id="host-panel" class="host-panel" hidden>
+        <h3 class="section-title">Premios (los ve todo el mundo al final)</h3>
+        <div class="prize-fields">
+          <label class="prize"><span>🥇 1º</span><input id="prize-1" maxlength="40" placeholder="Premio 1er lugar" /></label>
+          <label class="prize"><span>🥈 2º</span><input id="prize-2" maxlength="40" placeholder="Premio 2do lugar" /></label>
+          <label class="prize"><span>🥉 3º</span><input id="prize-3" maxlength="40" placeholder="Premio 3er lugar" /></label>
+        </div>
+
+        <h3 class="section-title">Bots para practicar</h3>
+        <div class="bots-ctrl">
+          <button id="bot-minus" class="btn small">−</button>
+          <span id="bot-count" class="bot-count">0</span>
+          <span class="muted">en la carrera</span>
+          <button id="bot-plus" class="btn small">+ Añadir bot</button>
+        </div>
+      </div>
+
+      <div class="lobby-actions">
+        <button id="btn-ready" class="btn primary">Estoy listo</button>
+        <button id="btn-start" class="btn go" hidden>¡Empezar carrera!</button>
+      </div>
+      <p class="muted center" id="lobby-hint"></p>
+    </div>
+  </section>
+
+  <!-- PANTALLA: carrera -->
+  <section id="screen-race" class="screen">
+    <canvas id="game"></canvas>
+    <div id="hud" class="hud">
+      <div class="hud-box">
+        <div class="hud-lap"><span id="hud-lap">1</span><small>/ <span id="hud-total">3</span> vueltas</small></div>
+        <div class="hud-pos">Pos <span id="hud-pos">1</span></div>
+      </div>
+      <div class="hud-box right">
+        <div class="hud-time" id="hud-time">0.0s</div>
+      </div>
+      <div id="item-slot" class="item-slot">
+        <div id="item-icon" class="item-icon"></div>
+        <div id="item-name" class="item-name">Sin objeto</div>
+        <div class="item-hint">ESPACIO para usar</div>
+      </div>
+      <div id="leaderboard" class="leaderboard"></div>
+    </div>
+    <div id="countdown" class="countdown" hidden></div>
+    <div id="mobile-controls" class="mobile-controls" hidden>
+      <div class="mc-left">
+        <button class="mc-btn" data-key="left">◀</button>
+        <button class="mc-btn" data-key="right">▶</button>
+      </div>
+      <div class="mc-right">
+        <button id="mc-use" class="mc-btn use">USAR</button>
+        <button class="mc-btn" data-key="down">▼</button>
+        <button class="mc-btn big" data-key="up">▲</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- PANTALLA: podio -->
+  <section id="screen-podium" class="screen">
+    <div class="panel wide">
+      <h2 class="podium-title">🏁 Resultados</h2>
+      <div id="podium" class="podium"></div>
+      <h3 class="section-title">Clasificación completa</h3>
+      <div id="standings" class="standings"></div>
+      <div class="lobby-actions">
+        <button id="btn-again" class="btn go" hidden>Volver al lobby</button>
+        <p class="muted center" id="podium-hint"></p>
+      </div>
+    </div>
+  </section>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="shared.js"></script>
+  <script src="sprites.js"></script>
+  <script src="kartdraw.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

@@ -1,0 +1,602 @@
+/*
+ * Kart Party — servidor autoritativo.
+ * Express sirve el cliente estático + Socket.IO maneja salas y la simulación.
+ */
+const path = require('path');
+const http = require('http');
+const express = require('express');
+const { Server } = require('socket.io');
+const shared = require('./public/shared.js');
+
+const { TRACK, DT, K, stepKart, resolveWalls, lapOf, makeSpawn, charName, CHARS, normAngle } = shared;
+
+// Radio de colisión de cada kart (hitbox circular en coordenadas de mundo).
+// El casco del kart mide ~25 de ancho, así que ~13 de radio es "tocarse" de verdad.
+const KART_R = 14;
+
+// Evita que los karts se atraviesen. En vez de frenar a los dos, hace un empujón:
+// solo cuando se están acercando, el que embiste pierde algo de velocidad y al de
+// delante lo empuja hacia adelante. Sin sangrado continuo de velocidad.
+function resolveKartCollisions(room) {
+  const ps = [...room.players.values()].filter((p) => !p.finished);
+  const min = KART_R * 2;
+  for (let i = 0; i < ps.length; i++) {
+    for (let j = i + 1; j < ps.length; j++) {
+      const a = ps[i], b = ps[j];
+      let dx = b.x - a.x, dy = b.y - a.y;
+      let d2 = dx * dx + dy * dy;
+      if (d2 >= min * min) continue;
+      let d = Math.sqrt(d2);
+      let nx, ny;
+      if (d > 0.001) { nx = dx / d; ny = dy / d; } // normal de a -> b
+      else { nx = 1; ny = 0; d = 0.001; }          // exactamente encima
+      // 1) separación posicional (nunca se solapan)
+      const push = (min - d) / 2;
+      a.x -= nx * push; a.y -= ny * push;
+      b.x += nx * push; b.y += ny * push;
+
+      // 2) respuesta de velocidad SOLO si se acercan
+      const an = Math.cos(a.angle) * nx + Math.sin(a.angle) * ny; // a hacia b (+)
+      const bn = Math.cos(b.angle) * nx + Math.sin(b.angle) * ny; // b hacia b (alejándose +)
+      const closing = a.speed * an - b.speed * bn; // >0 si la distancia se reduce
+      if (closing > 0) {
+        const imp = Math.min(closing, 160) * 0.35; // golpe suave y acotado
+        // el que avanza hacia el otro frena un poco; al de delante lo empuja
+        if (an > 0) a.speed = Math.max(0, a.speed - imp * an);
+        else a.speed += imp * (-an) * 0.6;
+        if (bn < 0) b.speed = Math.max(0, b.speed - imp * (-bn));
+        else b.speed += imp * bn * 0.6;
+      }
+
+      // tras separarlos, respeta los muros de la pista
+      resolveWalls(a); resolveWalls(b);
+    }
+  }
+}
+
+const app = express();
+app.use(express.static(path.join(__dirname, 'public')));
+
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' } });
+
+const PORT = process.env.PORT || 3000;
+const TICK_MS = 1000 / 30;
+const COUNTDOWN_MS = 3500;
+const RACE_HARD_LIMIT_MS = 4 * 60 * 1000; // corta la carrera pase lo que pase
+const FINISH_GRACE_MS = 45 * 1000; // tras el 1º en meta, el resto tiene este tiempo
+
+// code -> room
+const rooms = new Map();
+
+function roomCode() {
+  const alfa = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let c;
+  do {
+    c = '';
+    for (let i = 0; i < 4; i++) c += alfa[(Math.random() * alfa.length) | 0];
+  } while (rooms.has(c));
+  return c;
+}
+
+function newRoom(code) {
+  return {
+    code,
+    hostId: null,
+    state: 'lobby', // lobby | countdown | racing | finished
+    players: new Map(), // id -> player
+    prizes: ['', '', ''],
+    countdownEnd: 0,
+    raceStart: 0,
+    firstFinishAt: 0,
+    placeCounter: 0,
+    results: null,
+    items: [],
+    projectiles: [],
+    hazards: [],
+    projSeq: 0,
+    hazSeq: 0,
+  };
+}
+
+// Posiciones fijas de cajas de objetos: dos "puertas" de 3 cajas cruzando la pista
+const ITEM_BOXES = [];
+[0.7, 2.5, 4.3].forEach((ang) => {
+  [-105, -52, 0, 52, 105].forEach((off) => {
+    const rx = (TRACK.rxOut + TRACK.rxIn) / 2 + off;
+    const ry = (TRACK.ryOut + TRACK.ryIn) / 2 + off * 0.55;
+    ITEM_BOXES.push({ x: TRACK.cx + rx * Math.cos(ang), y: TRACK.cy + ry * Math.sin(ang) });
+  });
+});
+
+function newPlayer(id, charId, isBot = false) {
+  const cid = charId || 'sparquis';
+  return {
+    id,
+    name: charName(cid),
+    charId: cid,
+    ready: !!isBot,
+    isBot: !!isBot,
+    connected: true,
+    botSkill: 0.8 + Math.random() * 0.16,
+    botLane: (Math.random() * 2 - 1) * 90,
+    // estado físico
+    x: 0, y: 0, angle: 0, speed: 0,
+    progress: 0, prevAng: null, finished: false,
+    finishTime: 0, place: 0,
+    // input
+    input: { up: false, down: false, left: false, right: false },
+    lastSeq: 0,
+    // objetos y efectos
+    item: null,
+    gunUntil: 0, lastShotAt: 0,
+    slowUntil: 0, boostUntil: 0, stunUntil: 0, shieldUntil: 0,
+    speedMul: 1, stunned: false,
+    useReq: false, botUseAt: 0,
+  };
+}
+
+function lobbyView(room) {
+  return {
+    code: room.code,
+    state: room.state,
+    hostId: room.hostId,
+    prizes: room.prizes,
+    totalLaps: TRACK.totalLaps,
+    players: [...room.players.values()].map((p) => ({
+      id: p.id,
+      name: p.name,
+      charId: p.charId,
+      ready: p.ready,
+      connected: p.connected,
+      isBot: p.isBot,
+      isHost: p.id === room.hostId,
+    })),
+  };
+}
+
+function emitLobby(room) {
+  io.to(room.code).emit('room', lobbyView(room));
+}
+
+function resetKart(p, index) {
+  const s = makeSpawn(index);
+  p.x = s.x;
+  p.y = s.y;
+  p.angle = s.angle;
+  p.speed = 0;
+  p.progress = 0;
+  p.prevAng = null;
+  p.finished = false;
+  p.finishTime = 0;
+  p.place = 0;
+  p.input = { up: false, down: false, left: false, right: false };
+  p.item = null;
+  p.gunUntil = 0; p.lastShotAt = 0;
+  p.slowUntil = 0; p.boostUntil = 0; p.stunUntil = 0; p.shieldUntil = 0;
+  p.speedMul = 1; p.stunned = false; p.useReq = false; p.botUseAt = 0;
+}
+
+function startRace(room) {
+  let i = 0;
+  for (const p of room.players.values()) resetKart(p, i++);
+  room.items = ITEM_BOXES.map((b, idx) => ({ id: 'box' + idx, x: b.x, y: b.y, active: true, respawnAt: 0 }));
+  room.projectiles = [];
+  room.hazards = [];
+  room.state = 'countdown';
+  room.countdownEnd = Date.now() + COUNTDOWN_MS;
+  room.raceStart = 0;
+  room.firstFinishAt = 0;
+  room.placeCounter = 0;
+  room.results = null;
+  io.to(room.code).emit('raceStarting', { duration: COUNTDOWN_MS });
+  emitLobby(room);
+}
+
+function finishRace(room) {
+  room.state = 'finished';
+  const arr = [...room.players.values()];
+  // Primero los que terminaron (por tiempo), luego por progreso (DNF)
+  arr.sort((a, b) => {
+    if (a.finished && b.finished) return a.finishTime - b.finishTime;
+    if (a.finished) return -1;
+    if (b.finished) return 1;
+    return b.progress - a.progress;
+  });
+  arr.forEach((p, idx) => {
+    p.place = idx + 1;
+  });
+  room.results = {
+    prizes: room.prizes,
+    totalLaps: TRACK.totalLaps,
+    standings: arr.map((p) => ({
+      id: p.id,
+      name: p.name,
+      charId: p.charId,
+      place: p.place,
+      finished: p.finished,
+      timeMs: p.finished ? p.finishTime : null,
+      laps: lapOf(p),
+    })),
+  };
+  io.to(room.code).emit('finished', room.results);
+  emitLobby(room);
+}
+
+// ---------- Objetos / combate ----------
+function dist2(ax, ay, bx, by) { const dx = ax - bx, dy = ay - by; return dx * dx + dy * dy; }
+
+function randomItem() {
+  const bag = ['gun', 'gun', 'missile', 'missile', 'oil', 'oil', 'shield', 'shield', 'nitro', 'nitro'];
+  return bag[(Math.random() * bag.length) | 0];
+}
+
+function spawnProjectile(room, p, type) {
+  room.projSeq += 1;
+  const spd = type === 'missile' ? 560 : 680;
+  const life = type === 'missile' ? 2.6 : 0.62;
+  const nx = p.x + Math.cos(p.angle) * 42;
+  const ny = p.y + Math.sin(p.angle) * 42;
+  room.projectiles.push({ id: 'pr' + room.projSeq, type, owner: p.id, x: nx, y: ny, angle: p.angle, speed: spd, life });
+}
+
+function fireGuns(room, p, now) {
+  if (now - p.lastShotAt < 110) return;
+  p.lastShotAt = now;
+  room.projSeq += 1;
+  const sideA = p.angle + Math.PI / 2;
+  for (const s of [-1, 1]) {
+    room.projSeq += 1;
+    const ox = Math.cos(sideA) * 16 * s, oy = Math.sin(sideA) * 16 * s;
+    room.projectiles.push({
+      id: 'pr' + room.projSeq, type: 'bullet', owner: p.id,
+      x: p.x + Math.cos(p.angle) * 30 + ox, y: p.y + Math.sin(p.angle) * 30 + oy,
+      angle: p.angle, speed: 680, life: 0.6,
+    });
+  }
+}
+
+function dropOil(room, p) {
+  room.hazSeq += 1;
+  room.hazards.push({
+    id: 'hz' + room.hazSeq, owner: p.id, born: Date.now(), until: Date.now() + 9000,
+    x: p.x - Math.cos(p.angle) * 36, y: p.y - Math.sin(p.angle) * 36,
+  });
+}
+
+function applyHit(q, type, now) {
+  if (q.shieldUntil > now) return false;
+  if (type === 'missile') q.stunUntil = now + 1300;
+  else q.slowUntil = Math.max(q.slowUntil, now + 1300);
+  return true;
+}
+
+function useItem(room, p) {
+  if (!p.item || p.finished) return;
+  const now = Date.now();
+  const it = p.item;
+  if (it === 'gun') { p.gunUntil = now + 3200; p.lastShotAt = 0; }
+  else if (it === 'missile') spawnProjectile(room, p, 'missile');
+  else if (it === 'shield') p.shieldUntil = now + 4500;
+  else if (it === 'nitro') { p.boostUntil = now + 2200; p.speed = Math.max(p.speed, K.MAX_SPEED * 1.5); }
+  else if (it === 'oil') dropOil(room, p);
+  p.item = null;
+}
+
+function updateCombat(room, now) {
+  // Efectos activos por jugador
+  for (const p of room.players.values()) {
+    p.speedMul = 1;
+    if (p.boostUntil > now) p.speedMul *= 1.6;
+    if (p.slowUntil > now) p.speedMul *= 0.45;
+    p.stunned = p.stunUntil > now;
+  }
+  // Recoger cajas
+  for (const box of room.items) {
+    if (box.active) {
+      for (const p of room.players.values()) {
+        if (!p.finished && !p.item && p.gunUntil < now && dist2(p.x, p.y, box.x, box.y) < 42 * 42) {
+          p.item = randomItem();
+          box.active = false; box.respawnAt = now + 5000;
+          break;
+        }
+      }
+    } else if (now >= box.respawnAt) box.active = true;
+  }
+  // Uso de objeto (jugadores y bots)
+  for (const p of room.players.values()) {
+    if (p.finished) continue;
+    if (p.isBot) {
+      if (p.item && now > p.botUseAt) { useItem(room, p); }
+      else if (p.item && p.botUseAt === 0) p.botUseAt = now + 500 + Math.random() * 1500;
+    } else if (p.useReq) { useItem(room, p); }
+    p.useReq = false;
+    // Metralletas activas: disparo automático
+    if (p.gunUntil > now) fireGuns(room, p, now);
+  }
+  // Proyectiles
+  const alive = [];
+  for (const pr of room.projectiles) {
+    pr.life -= DT;
+    if (pr.type === 'missile') {
+      // leve autoguiado hacia el rival más cercano adelante
+      let best = null, bestD = 420 * 420;
+      for (const q of room.players.values()) {
+        if (q.id === pr.owner || q.finished) continue;
+        const d = dist2(pr.x, pr.y, q.x, q.y);
+        const ahead = Math.cos(pr.angle) * (q.x - pr.x) + Math.sin(pr.angle) * (q.y - pr.y);
+        if (ahead > 0 && d < bestD) { bestD = d; best = q; }
+      }
+      if (best) {
+        const want = Math.atan2(best.y - pr.y, best.x - pr.x);
+        let diff = normAngle(want - pr.angle);
+        pr.angle += Math.max(-0.08, Math.min(0.08, diff));
+      }
+    }
+    pr.x += Math.cos(pr.angle) * pr.speed * DT;
+    pr.y += Math.sin(pr.angle) * pr.speed * DT;
+    let hit = false;
+    const hitR = pr.type === 'missile' ? 30 : 24;
+    for (const q of room.players.values()) {
+      if (q.id === pr.owner || q.finished) continue;
+      if (dist2(pr.x, pr.y, q.x, q.y) < hitR * hitR) { applyHit(q, pr.type, now); hit = true; break; }
+    }
+    const inWorld = pr.x > -50 && pr.x < TRACK.W + 50 && pr.y > -50 && pr.y < TRACK.H + 50;
+    if (!hit && pr.life > 0 && inWorld) alive.push(pr);
+  }
+  room.projectiles = alive;
+  // Manchas de aceite
+  const haz = [];
+  for (const hz of room.hazards) {
+    if (now > hz.until) continue;
+    for (const q of room.players.values()) {
+      if (q.finished || q.shieldUntil > now) continue;
+      if (q.id === hz.owner && now - hz.born < 1200) continue;
+      if (dist2(q.x, q.y, hz.x, hz.y) < 30 * 30) q.stunUntil = now + 1100;
+    }
+    haz.push(hz);
+  }
+  room.hazards = haz;
+}
+
+// IA de bot: persecución pura siguiendo el óvalo en sentido horario
+function botThink(p) {
+  const { cx, cy, rxOut, ryOut, rxIn, ryIn } = TRACK;
+  const ang = Math.atan2(p.y - cy, p.x - cx);
+  const look = ang + 0.42; // apunta adelante
+  const rxL = (rxOut + rxIn) / 2 + p.botLane;
+  const ryL = (ryOut + ryIn) / 2 + p.botLane * 0.6;
+  const tx = cx + rxL * Math.cos(look);
+  const ty = cy + ryL * Math.sin(look);
+  const diff = normAngle(Math.atan2(ty - p.y, tx - p.x) - p.angle);
+  const input = { up: true, down: false, left: diff < -0.05, right: diff > 0.05 };
+  if (p.speed > p.botSkill * K.MAX_SPEED) input.up = false; // limita velocidad punta
+  return input;
+}
+
+// Bucle global de simulación
+setInterval(() => {
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    if (room.state === 'countdown') {
+      if (now >= room.countdownEnd) {
+        room.state = 'racing';
+        room.raceStart = now;
+      }
+      continue;
+    }
+    if (room.state !== 'racing') continue;
+
+    // Objetos, efectos, proyectiles
+    updateCombat(room, now);
+
+    // Paso físico autoritativo
+    for (const p of room.players.values()) {
+      const wasFinished = p.finished;
+      if (p.isBot && !p.finished) p.input = botThink(p);
+      stepKart(p, p.input, DT);
+      if (p.finished && !wasFinished) {
+        p.finishTime = now - room.raceStart;
+        room.placeCounter += 1;
+        p.place = room.placeCounter;
+        if (!room.firstFinishAt) room.firstFinishAt = now;
+      }
+    }
+
+    // Colisión entre karts (no se atraviesan)
+    resolveKartCollisions(room);
+
+    // ¿Terminó la carrera?
+    const players = [...room.players.values()];
+    const allDone = players.length > 0 && players.every((p) => p.finished);
+    const graceOver = room.firstFinishAt && now - room.firstFinishAt > FINISH_GRACE_MS;
+    const hardOver = now - room.raceStart > RACE_HARD_LIMIT_MS;
+    if (allDone || graceOver || hardOver) {
+      finishRace(room);
+      continue;
+    }
+
+    // Snapshot autoritativo
+    const snap = {
+      t: now,
+      raceStart: room.raceStart,
+      players: players.map((p) => ({
+        id: p.id,
+        x: Math.round(p.x * 10) / 10,
+        y: Math.round(p.y * 10) / 10,
+        angle: Math.round(p.angle * 1000) / 1000,
+        speed: Math.round(p.speed),
+        progress: Math.round(p.progress * 1000) / 1000,
+        lap: lapOf(p),
+        place: p.place,
+        finished: p.finished,
+        lastSeq: p.lastSeq,
+        item: p.item,
+        gun: p.gunUntil > now,
+        shield: p.shieldUntil > now,
+        boost: p.boostUntil > now,
+        stun: p.stunUntil > now,
+        smul: Math.round(p.speedMul * 100) / 100,
+      })),
+      items: room.items.filter((b) => b.active).map((b) => ({ x: b.x, y: b.y })),
+      proj: room.projectiles.map((pr) => ({ x: Math.round(pr.x), y: Math.round(pr.y), angle: Math.round(pr.angle * 100) / 100, type: pr.type })),
+      hz: room.hazards.map((h) => ({ x: Math.round(h.x), y: Math.round(h.y) })),
+    };
+    io.to(room.code).emit('snapshot', snap);
+  }
+}, TICK_MS);
+
+io.on('connection', (socket) => {
+  let joinedCode = null;
+
+  function currentRoom() {
+    return joinedCode ? rooms.get(joinedCode) : null;
+  }
+
+  socket.on('createRoom', (data, cb) => {
+    const code = roomCode();
+    const room = newRoom(code);
+    rooms.set(code, room);
+    const p = newPlayer(socket.id, data && data.charId);
+    room.players.set(socket.id, p);
+    room.hostId = socket.id;
+    joinedCode = code;
+    socket.join(code);
+    if (cb) cb({ ok: true, code, youId: socket.id, room: lobbyView(room) });
+    emitLobby(room);
+  });
+
+  socket.on('joinRoom', (data, cb) => {
+    const code = (data && data.code ? String(data.code) : '').toUpperCase().trim();
+    const room = rooms.get(code);
+    if (!room) return cb && cb({ ok: false, error: 'La sala no existe' });
+    if (room.state !== 'lobby') return cb && cb({ ok: false, error: 'La carrera ya empezó' });
+    if (room.players.size >= 10) return cb && cb({ ok: false, error: 'Sala llena (máx. 10)' });
+    const p = newPlayer(socket.id, data && data.charId);
+    room.players.set(socket.id, p);
+    if (!room.hostId) room.hostId = socket.id;
+    joinedCode = code;
+    socket.join(code);
+    if (cb) cb({ ok: true, code, youId: socket.id, room: lobbyView(room) });
+    emitLobby(room);
+  });
+
+  socket.on('setChar', (charId) => {
+    const room = currentRoom();
+    if (!room || room.state !== 'lobby') return;
+    const p = room.players.get(socket.id);
+    if (p) {
+      p.charId = charId;
+      p.name = charName(charId);
+      emitLobby(room);
+    }
+  });
+
+  socket.on('toggleReady', () => {
+    const room = currentRoom();
+    if (!room || room.state !== 'lobby') return;
+    const p = room.players.get(socket.id);
+    if (p) {
+      p.ready = !p.ready;
+      emitLobby(room);
+    }
+  });
+
+  socket.on('setPrizes', (prizes) => {
+    const room = currentRoom();
+    if (!room || socket.id !== room.hostId) return;
+    if (Array.isArray(prizes)) {
+      room.prizes = [0, 1, 2].map((i) => String(prizes[i] || '').slice(0, 40));
+      emitLobby(room);
+    }
+  });
+
+  socket.on('addBot', () => {
+    const room = currentRoom();
+    if (!room || socket.id !== room.hostId || room.state !== 'lobby') return;
+    if (room.players.size >= 10) return;
+    room.botSeq = (room.botSeq || 0) + 1;
+    const used = new Set([...room.players.values()].map((p) => p.charId));
+    const free = CHARS.filter((c) => !used.has(c.id));
+    const pick = (free.length ? free : CHARS)[(Math.random() * (free.length || CHARS.length)) | 0];
+    const bot = newPlayer('bot_' + room.botSeq, pick.id, true);
+    bot.name = pick.name + ' 🤖';
+    room.players.set(bot.id, bot);
+    emitLobby(room);
+  });
+
+  socket.on('removeBot', () => {
+    const room = currentRoom();
+    if (!room || socket.id !== room.hostId || room.state !== 'lobby') return;
+    const bots = [...room.players.values()].filter((p) => p.isBot);
+    if (bots.length) {
+      room.players.delete(bots[bots.length - 1].id);
+      emitLobby(room);
+    }
+  });
+
+  socket.on('startRace', () => {
+    const room = currentRoom();
+    if (!room || socket.id !== room.hostId || room.state !== 'lobby') return;
+    if (room.players.size < 1) return;
+    startRace(room);
+  });
+
+  socket.on('returnToLobby', () => {
+    const room = currentRoom();
+    if (!room || socket.id !== room.hostId) return;
+    room.state = 'lobby';
+    room.results = null;
+    for (const p of room.players.values()) p.ready = false;
+    emitLobby(room);
+  });
+
+  socket.on('input', (data) => {
+    const room = currentRoom();
+    if (!room || room.state !== 'racing') return;
+    const p = room.players.get(socket.id);
+    if (!p || !data) return;
+    if (typeof data.seq === 'number' && data.seq > p.lastSeq) {
+      p.input = {
+        up: !!data.up,
+        down: !!data.down,
+        left: !!data.left,
+        right: !!data.right,
+      };
+      p.lastSeq = data.seq;
+    }
+  });
+
+  socket.on('useItem', () => {
+    const room = currentRoom();
+    if (!room || room.state !== 'racing') return;
+    const p = room.players.get(socket.id);
+    if (p) p.useReq = true;
+  });
+
+  socket.on('disconnect', () => {
+    const room = currentRoom();
+    if (!room) return;
+    room.players.delete(socket.id);
+    if (room.players.size === 0) {
+      rooms.delete(room.code);
+      return;
+    }
+    if (room.hostId === socket.id) {
+      room.hostId = room.players.keys().next().value;
+    }
+    // Si en carrera quedan todos terminados tras la salida, cierra
+    if (room.state === 'racing') {
+      const players = [...room.players.values()];
+      if (players.length > 0 && players.every((p) => p.finished)) {
+        finishRace(room);
+        return;
+      }
+    }
+    emitLobby(room);
+  });
+});
+
+server.listen(PORT, () => {
+  console.log(`Kart Party en http://localhost:${PORT}`);
+});

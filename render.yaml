@@ -1,0 +1,14 @@
+# Blueprint de Render (https://render.com) para desplegar Kart Party gratis.
+# Al conectar el repo, Render lee este archivo y crea el servicio automáticamente.
+services:
+  - type: web
+    name: kart-party
+    runtime: node
+    plan: free            # gratis (se duerme tras ~15 min sin uso; arranca en ~30-60 s)
+    region: ohio          # US-East, lo más cercano a USA/Miami en el plan gratis
+    buildCommand: npm install
+    startCommand: node server.js
+    autoDeploy: true      # cada push a la rama principal vuelve a desplegar
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
