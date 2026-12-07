@@ -1,157 +1,174 @@
 /*
- * Dibujo del kart (vista trasera estilo Mario Kart 64) con inclinación al girar.
- * Factory que cierra sobre un contexto 2D + helpers, para reutilizarlo en el
- * juego y en el banco de pruebas sin duplicar código.
+ * Dibujo del kart con VISTAS MULTI-ÁNGULO (estilo Mario Kart / Super Mario Kart):
+ * un único kart genérico igual para todos, pre-renderizado desde 3 vistas
+ * (espaldas, lado, frente). Según el ángulo del kart respecto a la cámara se
+ * elige la vista y, para el lado contrario, se dibuja en espejo. Así el kart ya
+ * NO se ve igual desde todos los ángulos: de frente si viene hacia ti, de lado
+ * si te cruza, de espaldas si se aleja.
  */
 (function (root) {
+  const TAU = Math.PI * 2;
+
+  // Paleta del kart genérico (mismo para todos los jugadores)
+  const BODY = '#e24b4a', BODY_D = '#a32d2d', BODY_L = '#f3908f';
+  const TIRE = '#17141d', TIRE_D = '#2b2833', HUB = '#c9cdd6';
+  const HELM = '#3a9bd6', HELM_L = '#8ad7ff', HELM_D = '#1b6f99';
+  const VISOR = '#141b2a', SKIN = '#e3ad86', METAL = '#cfd3db';
+
+  // Lienzo interno de cada vista. La "huella" (contacto con el suelo) está en
+  // (CX, GND); al pintar se ancla ahí la posición del kart en pantalla.
+  const CW = 132, CH = 108, CX = 66, GND = 98;
+
   function makeKartDraw(ctx, helpers) {
-    const { roundRect, shade, charColor } = helpers;
+    const { roundRect } = helpers;
+    let views = null; // [espaldas, lado, frente] ya pre-renderizadas
 
-    // Rueda estilo MK64: neumático grueso y redondeado con tapacubos.
-    // Coordenadas locales: centrada en cx, apoyada en el suelo groundY.
-    function drawWheel(cx, groundY, w, h) {
-      ctx.fillStyle = '#17141d';
-      roundRect(ctx, cx - w / 2, groundY - h, w, h, w * 0.44); ctx.fill();
-      ctx.fillStyle = '#2b2833';
-      roundRect(ctx, cx - w / 2, groundY - h, w * 0.42, h, w * 0.3); ctx.fill();
-      ctx.fillStyle = '#6a6a78';
-      ctx.beginPath(); ctx.ellipse(cx, groundY - h * 0.5, w * 0.27, h * 0.24, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#c9cdd6';
-      ctx.beginPath(); ctx.ellipse(cx - w * 0.05, groundY - h * 0.56, w * 0.11, h * 0.1, 0, 0, Math.PI * 2); ctx.fill();
+    function tire(c, x, yTop, w, h) {
+      c.fillStyle = TIRE; roundRect(c, x - w / 2, yTop, w, h, w * 0.42); c.fill();
+      c.fillStyle = TIRE_D; roundRect(c, x - w / 2, yTop, w * 0.5, h, w * 0.3); c.fill();
+      c.fillStyle = HUB; c.beginPath(); c.ellipse(x, yTop + h * 0.5, w * 0.24, h * 0.2, 0, 0, TAU); c.fill();
+    }
+    function shadow(c) {
+      c.fillStyle = 'rgba(0,0,0,0.33)';
+      c.beginPath(); c.ellipse(CX, GND + 2, 40, 11, 0, 0, TAU); c.fill();
+    }
+    function helmet(c, x, y, r, facing) {
+      // facing: 0 = de espaldas (nuca), 1 = de frente (cara), 2 = perfil derecho
+      c.fillStyle = HELM; c.beginPath(); c.ellipse(x, y, r, r, 0, 0, TAU); c.fill();
+      c.fillStyle = HELM_D; roundRect(c, x - r, y, r * 2, r * 0.7, r * 0.4); c.fill();
+      c.fillStyle = HELM_L; c.beginPath(); c.ellipse(x - r * 0.3, y - r * 0.4, r * 0.35, r * 0.28, 0, 0, TAU); c.fill();
+      if (facing === 1) {
+        c.fillStyle = VISOR; roundRect(c, x - r * 0.8, y - r * 0.1, r * 1.6, r * 0.6, r * 0.3); c.fill();
+        c.fillStyle = SKIN; roundRect(c, x - r * 0.55, y + r * 0.5, r * 1.1, r * 0.5, r * 0.25); c.fill();
+      } else if (facing === 2) {
+        c.fillStyle = VISOR; roundRect(c, x + r * 0.1, y - r * 0.15, r * 0.9, r * 0.55, r * 0.25); c.fill();
+      }
     }
 
-    // Brazo del piloto hacia el volante.
-    function drawArm(x, y, rot, s, w, len, col) {
-      ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
-      ctx.fillStyle = col;
-      roundRect(ctx, -w / 2, 0, w, len, w * 0.5); ctx.fill();
-      ctx.restore();
+    // --- Vista de ESPALDAS (el kart se aleja) ---
+    function drawBack(c) {
+      shadow(c);
+      tire(c, 30, 60, 24, 36); tire(c, 102, 60, 24, 36);
+      const g = c.createLinearGradient(0, 48, 0, 90);
+      g.addColorStop(0, BODY_L); g.addColorStop(0.5, BODY); g.addColorStop(1, BODY_D);
+      c.fillStyle = g;
+      c.beginPath();
+      c.moveTo(46, 52); c.lineTo(86, 52);
+      c.quadraticCurveTo(100, 66, 94, 88); c.lineTo(38, 88);
+      c.quadraticCurveTo(32, 66, 46, 52); c.closePath(); c.fill();
+      c.lineWidth = 2; c.strokeStyle = BODY_D; c.stroke();
+      c.fillStyle = '#1a1722'; roundRect(c, 34, 80, 64, 12, 6); c.fill();
+      c.fillStyle = METAL; roundRect(c, 42, 30, 5, 12, 2); c.fill(); roundRect(c, 85, 30, 5, 12, 2); c.fill();
+      c.fillStyle = BODY_D; roundRect(c, 53, 38, 26, 18, 6); c.fill();
+      helmet(c, 66, 40, 15, 0);
     }
 
-    // Kart visto por detrás, estilo Mario Kart 64, con inclinación al girar.
-    function drawKart(pr, charId, name, isMe, frame, flags, lean) {
-      const s = pr.scale;
-      const bx = pr.sx, by = pr.sy;
-      const col = charColor(charId);
-      const light = shade(col, 0.42), mid = col, dark = shade(col, -0.42), edge = shade(col, -0.66);
-      const TAU = Math.PI * 2;
+    // --- Vista de FRENTE (el kart viene hacia ti) ---
+    function drawFront(c) {
+      shadow(c);
+      tire(c, 32, 62, 22, 34); tire(c, 100, 62, 22, 34);
+      const g = c.createLinearGradient(0, 50, 0, 92);
+      g.addColorStop(0, BODY_L); g.addColorStop(0.5, BODY); g.addColorStop(1, BODY_D);
+      c.fillStyle = g;
+      c.beginPath();
+      c.moveTo(44, 54); c.lineTo(88, 54);
+      c.quadraticCurveTo(98, 70, 92, 90); c.lineTo(40, 90);
+      c.quadraticCurveTo(34, 70, 44, 54); c.closePath(); c.fill();
+      c.lineWidth = 2; c.strokeStyle = BODY_D; c.stroke();
+      c.fillStyle = '#1a1722'; roundRect(c, 34, 82, 64, 12, 6); c.fill();
+      c.fillStyle = '#f3f0f7'; c.beginPath(); c.ellipse(66, 74, 9, 8, 0, 0, TAU); c.fill();
+      helmet(c, 66, 40, 15, 1);
+    }
+
+    // --- Vista de LADO (te cruza), mirando a la derecha ---
+    function drawSide(c) {
+      shadow(c);
+      tire(c, 38, 62, 26, 34); tire(c, 98, 62, 26, 34);
+      const g = c.createLinearGradient(20, 0, 112, 0);
+      g.addColorStop(0, BODY_D); g.addColorStop(0.5, BODY); g.addColorStop(1, BODY_L);
+      c.fillStyle = g;
+      c.beginPath();
+      c.moveTo(26, 84); c.lineTo(110, 84); c.lineTo(110, 74);
+      c.lineTo(82, 68); c.lineTo(72, 54); c.lineTo(54, 54); c.lineTo(44, 70);
+      c.lineTo(26, 74); c.closePath(); c.fill();
+      c.lineWidth = 2; c.strokeStyle = BODY_D; c.stroke();
+      c.fillStyle = BODY_D; roundRect(c, 24, 56, 7, 20, 3); c.fill(); // alerón trasero
+      helmet(c, 63, 50, 13, 2);
+    }
+
+    function buildViews() {
+      const mk = (drawer) => {
+        const cv = document.createElement('canvas');
+        cv.width = CW; cv.height = CH;
+        drawer(cv.getContext('2d'));
+        return cv;
+      };
+      views = [mk(drawBack), mk(drawSide), mk(drawFront)];
+    }
+
+    // rel = ángulo del kart menos la dirección de la cámara (−π..π):
+    // 0 = se aleja (espaldas), ±π = viene de frente, ±π/2 = de lado.
+    function pickView(rel) {
+      const a = Math.abs(rel);
+      if (a < 1.05) return { cv: views[0], flip: false };           // espaldas
+      if (a < 2.09) return { cv: views[1], flip: rel < 0 };          // lado (espejo)
+      return { cv: views[2], flip: false };                          // frente
+    }
+
+    function drawKart(pr, charId, name, isMe, frame, flags, lean, rel) {
+      if (!views) buildViews();
       flags = flags || {};
-      lean = lean || 0;
-      const tilt = lean * 0.17;
+      rel = rel || 0;
+      const s = pr.scale, bx = pr.sx, by = pr.sy;
+      const w = s * 46, f = w / CW, h = CH * f;
+      const { cv, flip } = pickView(rel);
 
-      // Sombra (en el suelo, se desplaza un poco con la inclinación)
-      ctx.fillStyle = 'rgba(0,0,0,0.33)';
-      ctx.beginPath(); ctx.ellipse(bx + lean * s * 2.5, by + s * 2, s * 24, s * 8.5, 0, 0, TAU); ctx.fill();
+      // Llamas de nitro (detrás del kart)
+      if (flags.boost) {
+        const fr = frame ? 1 : 0.72;
+        ctx.fillStyle = '#ffd166';
+        ctx.beginPath(); ctx.ellipse(bx, by + s * 3, s * 7 * fr, s * 11 * fr, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#ff7b00';
+        ctx.beginPath(); ctx.ellipse(bx, by + s * 1, s * 4 * fr, s * 7 * fr, 0, 0, TAU); ctx.fill();
+      }
 
+      // Metralletas (indicador simple a los lados)
+      if (flags.gun) {
+        ctx.fillStyle = '#8d99ae';
+        roundRect(ctx, bx - w * 0.52, by - h * 0.55, s * 4, s * 7, s); ctx.fill();
+        roundRect(ctx, bx + w * 0.52 - s * 4, by - h * 0.55, s * 4, s * 7, s); ctx.fill();
+      }
+
+      // Kart (vista elegida, con ligera inclinación al girar)
       ctx.save();
       ctx.translate(bx, by);
-      ctx.rotate(tilt);
-
-      const bodyW = s * 25, bodyH = s * 17;
-      const tw = bodyW * 0.8;               // ancho superior del casco
-      const wW = s * 11, wH = s * 19;
-
-      // --- ruedas delanteras (más lejos: más pequeñas, altas y abiertas) ---
-      const fwW = wW * 0.7, fwH = wH * 0.66;
-      drawWheel(-bodyW * 0.62, -bodyH * 0.35, fwW, fwH);
-      drawWheel(bodyW * 0.62, -bodyH * 0.35, fwW, fwH);
-
-      // --- ruedas traseras (más cerca: grandes) ---
-      drawWheel(-bodyW / 2 - wW * 0.16, s * 1.5, wW, wH);
-      drawWheel(bodyW / 2 + wW * 0.16, s * 1.5, wW, wH);
-
-      // --- metralletas laterales (si están activas) ---
-      if (flags.gun) {
-        ctx.fillStyle = '#2b2f3a';
-        roundRect(ctx, -bodyW / 2 - s * 6.5, -bodyH * 0.8, s * 6, bodyH * 0.55, s * 1.5); ctx.fill();
-        roundRect(ctx, bodyW / 2 + s * 0.5, -bodyH * 0.8, s * 6, bodyH * 0.55, s * 1.5); ctx.fill();
-        ctx.fillStyle = '#8d99ae';
-        roundRect(ctx, -bodyW / 2 - s * 5.4, -bodyH * 1.02, s * 2.3, bodyH * 0.32, s * 1); ctx.fill();
-        roundRect(ctx, bodyW / 2 + s * 3.1, -bodyH * 1.02, s * 2.3, bodyH * 0.32, s * 1); ctx.fill();
-      }
-
-      // --- parachoques / eje trasero ---
-      ctx.fillStyle = '#1a1722';
-      roundRect(ctx, -bodyW / 2 - s * 2, -bodyH * 0.44, bodyW + s * 4, bodyH * 0.5, s * 3); ctx.fill();
-
-      // --- casco principal (bañera vista por detrás, con volumen) ---
-      const g = ctx.createLinearGradient(0, -bodyH, 0, s * 2);
-      g.addColorStop(0, light); g.addColorStop(0.5, mid); g.addColorStop(1, dark);
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(-tw / 2, -bodyH);
-      ctx.lineTo(tw / 2, -bodyH);
-      ctx.quadraticCurveTo(bodyW / 2, -bodyH * 0.5, bodyW / 2, -bodyH * 0.08);
-      ctx.quadraticCurveTo(bodyW / 2, s * 2.5, 0, s * 2.5);
-      ctx.quadraticCurveTo(-bodyW / 2, s * 2.5, -bodyW / 2, -bodyH * 0.08);
-      ctx.quadraticCurveTo(-bodyW / 2, -bodyH * 0.5, -tw / 2, -bodyH);
-      ctx.closePath();
-      ctx.fill();
-      ctx.lineWidth = Math.max(1.1, s * 1.4); ctx.strokeStyle = edge; ctx.stroke();
-
-      // pods laterales oscuros
-      ctx.fillStyle = dark;
-      roundRect(ctx, -bodyW / 2 - s * 0.5, -bodyH * 0.3, s * 5, bodyH * 0.55, s * 2); ctx.fill();
-      roundRect(ctx, bodyW / 2 - s * 4.5, -bodyH * 0.3, s * 5, bodyH * 0.55, s * 2); ctx.fill();
-
-      // escapes cromados
-      ctx.fillStyle = '#cfd3db';
-      roundRect(ctx, -tw * 0.5 + s * 0.5, -bodyH - s * 3, s * 2.4, s * 4, s * 1); ctx.fill();
-      roundRect(ctx, tw * 0.5 - s * 2.9, -bodyH - s * 3, s * 2.4, s * 4, s * 1); ctx.fill();
-
-      // respaldo del asiento
-      ctx.fillStyle = shade(col, -0.52);
-      roundRect(ctx, -tw * 0.34, -bodyH - s * 2, tw * 0.68, bodyH * 0.8, s * 3); ctx.fill();
-
-      // --- piloto ---
-      const drvX = lean * s * 1.6;          // se inclina hacia la curva
-      const shake = flags.stun ? Math.sin(performance.now() / 55) * s * 2.5 : 0;
-      const shoulderW = tw * 0.66, shoulderTop = -bodyH - s * 4, shoulderH = s * 7.5;
-      // brazos hacia el volante
-      drawArm(drvX - shoulderW * 0.4, shoulderTop + shoulderH * 0.55, -0.6 + lean * 0.25, s, s * 3.2, bodyH * 0.55, shade(col, -0.3));
-      drawArm(drvX + shoulderW * 0.4, shoulderTop + shoulderH * 0.55, 0.6 + lean * 0.25, s, s * 3.2, bodyH * 0.55, shade(col, -0.3));
-      // hombros / torso
-      const gt = ctx.createLinearGradient(0, shoulderTop, 0, shoulderTop + shoulderH);
-      gt.addColorStop(0, shade(col, 0.1)); gt.addColorStop(1, shade(col, -0.2));
-      ctx.fillStyle = gt;
-      roundRect(ctx, drvX - shoulderW / 2, shoulderTop, shoulderW, shoulderH, s * 3.5); ctx.fill();
-      // cabeza (nuca)
-      const headScale = Math.max(0.62, s * 0.88);
-      window.SpriteBank.drawHeadBack(ctx, charId, drvX + shake, shoulderTop + s * 2.5, headScale);
-
+      if (lean) ctx.rotate(lean * 0.12);
+      if (flip) ctx.scale(-1, 1);
+      ctx.drawImage(cv, -w / 2, -GND * f, w, h);
       ctx.restore();
 
-      // --- efectos en coordenadas de pantalla ---
-      const topWorld = by - bodyH - s * 4 - headScale * 20;
-
-      // Llamas de nitro
-      if (flags.boost) {
-        const f = frame ? 1 : 0.72;
-        ctx.fillStyle = '#ffd166';
-        ctx.beginPath(); ctx.ellipse(bx, by + s * 3, s * 7 * f, s * 11 * f, 0, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#ff7b00';
-        ctx.beginPath(); ctx.ellipse(bx, by + s * 1, s * 4 * f, s * 7 * f, 0, 0, TAU); ctx.fill();
-      }
+      const topY = by - GND * f;
 
       // Escudo
       if (flags.shield) {
         ctx.strokeStyle = 'rgba(120,200,255,0.9)'; ctx.lineWidth = s * 1.5;
         ctx.fillStyle = 'rgba(120,200,255,0.16)';
-        ctx.beginPath(); ctx.ellipse(bx, by - bodyH * 0.5, bodyW * 0.95, bodyH * 1.2, 0, 0, TAU); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(bx, by - h * 0.35, w * 0.62, h * 0.6, 0, 0, TAU); ctx.fill(); ctx.stroke();
       }
 
       // Estrellas de aturdido
       if (flags.stun) {
         ctx.fillStyle = '#ffe066'; ctx.font = `${Math.round(Math.max(8, s * 8))}px serif`; ctx.textAlign = 'center';
         const a = performance.now() / 120;
-        for (let i = 0; i < 3; i++) { const aa = a + i * 2.1; ctx.fillText('✦', bx + Math.cos(aa) * bodyW * 0.55, topWorld + s * 2 + Math.sin(aa) * s * 2); }
+        for (let i = 0; i < 3; i++) { const aa = a + i * 2.1; ctx.fillText('✦', bx + Math.cos(aa) * w * 0.4, topY + s * 2 + Math.sin(aa) * s * 2); }
       }
 
+      // Nombre
       if (s > 1.0) {
         const fs = Math.round(Math.min(16, 7 + s * 2));
         ctx.font = `${fs}px Fredoka, sans-serif`;
         ctx.textAlign = 'center';
-        const ny = topWorld - (flags.shield ? s * 7 : s * 2);
+        const ny = topY - (flags.shield ? s * 7 : s * 2);
         ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.6)';
         ctx.strokeText(name, bx, ny);
         ctx.fillStyle = isMe ? '#9be7ff' : '#fff';
@@ -159,7 +176,7 @@
       }
     }
 
-    return { drawKart, drawWheel, drawArm };
+    return { drawKart };
   }
 
   root.KartDraw = { makeKartDraw };

@@ -688,14 +688,16 @@
         const da = S.normAngle(pos.angle - (prevAngById[p.id] != null ? prevAngById[p.id] : pos.angle));
         prevAngById[p.id] = pos.angle;
         const lean = smoothLean(p.id, da * 26);
-        list.push({ df: pr.df, fn: () => drawKart(pr, charOf(p.id), nameOf(p.id), false, frame, flagOf[p.id], lean) });
+        const rel = S.normAngle(pos.angle - Math.atan2(ef.y, ef.x));
+        list.push({ df: pr.df, fn: () => drawKart(pr, charOf(p.id), nameOf(p.id), false, frame, flagOf[p.id], lean, rel) });
       });
     }
     if (myKart) {
       const pr = project(rk.x, rk.y);
       const steer = (input.right ? 1 : 0) - (input.left ? 1 : 0);
       const lean = smoothLean(me.id, steer);
-      if (pr) list.push({ df: pr.df, fn: () => drawKart(pr, me.charId, me.name, true, frame, flagOf[me.id], lean) });
+      const rel = S.normAngle(rk.angle - Math.atan2(ef.y, ef.x));
+      if (pr) list.push({ df: pr.df, fn: () => drawKart(pr, me.charId, me.name, true, frame, flagOf[me.id], lean, rel) });
     }
     list.sort((a, b) => b.df - a.df);
     list.forEach((k) => k.fn());
