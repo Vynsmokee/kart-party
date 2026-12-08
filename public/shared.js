@@ -67,22 +67,49 @@
     startX: SAMP[0].x, startY: SAMP[0].y,
   };
 
+  // Hash espacial: cada celda guarda qué muestras caen en ella. projectIndex mira la
+  // celda del punto y sus vecinas (5x5) y elige la muestra más cercana — exacto para
+  // puntos en/cerca de la pista y O(1) (antes O(390) por llamada causaba tirones).
+  const CELL = 100;
+  const GCOLS = Math.ceil(W / CELL), GROWS = Math.ceil(H / CELL);
+  const BUCKETS = [];
+  for (let i = 0; i < GCOLS * GROWS; i++) BUCKETS.push([]);
+  function cellX(x) { const g = Math.floor(x / CELL); return g < 0 ? 0 : g >= GCOLS ? GCOLS - 1 : g; }
+  function cellY(y) { const g = Math.floor(y / CELL); return g < 0 ? 0 : g >= GROWS ? GROWS - 1 : g; }
+  for (let i = 0; i < NS; i++) BUCKETS[cellY(SAMP[i].y) * GCOLS + cellX(SAMP[i].x)].push(i);
+
   // Índice de la muestra del centro más cercana a (x,y).
   function projectIndex(x, y) {
-    let bi = 0, bd = Infinity;
-    for (let i = 0; i < NS; i++) {
-      const dx = x - SAMP[i].x, dy = y - SAMP[i].y;
-      const d = dx * dx + dy * dy;
-      if (d < bd) { bd = d; bi = i; }
+    const gx = cellX(x), gy = cellY(y);
+    let best = -1, bd = Infinity;
+    for (let oy = -2; oy <= 2; oy++) {
+      const cy = gy + oy; if (cy < 0 || cy >= GROWS) continue;
+      for (let ox = -2; ox <= 2; ox++) {
+        const cx = gx + ox; if (cx < 0 || cx >= GCOLS) continue;
+        const b = BUCKETS[cy * GCOLS + cx];
+        for (let n = 0; n < b.length; n++) {
+          const i = b[n];
+          const dx = x - SAMP[i].x, dy = y - SAMP[i].y;
+          const d = dx * dx + dy * dy;
+          if (d < bd) { bd = d; best = i; }
+        }
+      }
     }
-    return bi;
+    if (best < 0) { // muy raro (punto lejísimos de la pista): barrido completo
+      for (let i = 0; i < NS; i++) {
+        const dx = x - SAMP[i].x, dy = y - SAMP[i].y;
+        const d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = i; }
+      }
+    }
+    return best;
   }
   function trackS(x, y) { return SAMP[projectIndex(x, y)].s; }
 
-  // Constantes de kart (arcade)
+  // Constantes de kart (arcade). Velocidad estilo "100cc": más tranquila que antes.
   const K = {
-    ACCEL: 430, BRAKE: 520, REVERSE_ACCEL: 260, FRICTION: 300,
-    MAX_SPEED: 365, MAX_REVERSE: 150, TURN: 3.1, WALL_BOUNCE: 0.35,
+    ACCEL: 330, BRAKE: 460, REVERSE_ACCEL: 210, FRICTION: 300,
+    MAX_SPEED: 270, MAX_REVERSE: 115, TURN: 3.1, WALL_BOUNCE: 0.35,
   };
 
   // Empuja el kart dentro de la pista si se aleja más de HALF del centro.
@@ -207,7 +234,7 @@
     // pista
     SAMP, HALF, projectIndex, trackS,
     DT: 1 / 30,
-    KART_R: 16,
+    KART_R: 18,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

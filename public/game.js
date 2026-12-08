@@ -435,9 +435,13 @@
   function resolveSelfCollision() {
     if (!myKart || !lastSnap) return;
     const min = S.KART_R * 2;
+    const renderTime = performance.now() - INTERP_MS;
     for (const q of lastSnap.players) {
       if (q.id === me.id || q.finished) continue;
-      let dx = myKart.x - q.x, dy = myKart.y - q.y;
+      // Usa la posición INTERPOLADA (la que ves en pantalla), no la cruda del snapshot,
+      // para que choques justo donde está dibujado el otro kart.
+      const pos = interpolated(q.id, renderTime) || q;
+      let dx = myKart.x - pos.x, dy = myKart.y - pos.y;
       let d2 = dx * dx + dy * dy;
       if (d2 >= min * min) continue;
       let d = Math.sqrt(d2), nx, ny;
