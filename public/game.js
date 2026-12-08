@@ -250,7 +250,7 @@
     myKart.angle = self.angle; myKart.speed = self.speed;
     myKart.progress = self.progress; myKart.finished = self.finished;
     myKart.speedMul = self.smul || 1; myKart.stunned = !!self.stun;
-    myKart.prevAng = Math.atan2(self.y - TRACK.cy, self.x - TRACK.cx);
+    myKart.prevS = S.trackS(self.x, self.y);
     pending = pending.filter((p) => p.seq > self.lastSeq);
     for (const p of pending) { stepKart(myKart, p.input, DT); resolveSelfCollision(); }
     myKartPrev = { x: myKart.x, y: myKart.y, angle: myKart.angle };
@@ -340,90 +340,66 @@
   const MAP = document.createElement('canvas');
   MAP.width = TRACK.W >> 1; MAP.height = TRACK.H >> 1; // mitad de resolución (se muestrea escalado)
   const TAU = Math.PI * 2;
-  function mapEllipse(m, cx, cy, rx, ry, fill) { m.beginPath(); m.ellipse(cx, cy, rx, ry, 0, 0, TAU); m.fillStyle = fill; m.fill(); }
 
-  // Props de pista (Kenney, vista cenital → se pintan planos en el suelo).
-  const PROPS = {};
-  let propsPending = 0;
-  ['tree_large', 'tree_small', 'tires_red', 'tires_white', 'tribune_full', 'cone_straight'].forEach((n) => {
-    propsPending++;
-    const im = new Image();
-    im.onload = () => { PROPS[n] = im; if (--propsPending === 0) paintMap(); };
-    im.onerror = () => { if (--propsPending === 0) paintMap(); };
-    im.src = 'assets/props/' + n + '.png';
-  });
-  function drawProp(m, name, x, y, w) {
-    const im = PROPS[name]; if (!im) return;
-    const h = w * im.height / im.width;
-    m.drawImage(im, x - w / 2, y - h / 2, w, h);
+  // Traza el camino del circuito (línea central cerrada) en el ctx del mapa.
+  function tracePath(m) {
+    const C = S.SAMP;
+    m.beginPath();
+    m.moveTo(C[0].x, C[0].y);
+    for (let i = 1; i < C.length; i++) m.lineTo(C[i].x, C[i].y);
+    m.closePath();
   }
-
-  // Pianos rojo/blanco (rumble strips) a lo largo de una elipse.
-  function kerb(m, rx, ry) {
-    m.save();
-    m.lineWidth = 13; m.setLineDash([40, 40]);
-    m.strokeStyle = '#d94f6a';
-    m.beginPath(); m.ellipse(TRACK.cx, TRACK.cy, rx, ry, 0, 0, TAU); m.stroke();
-    m.strokeStyle = '#f3f0f7'; m.lineDashOffset = 40;
-    m.beginPath(); m.ellipse(TRACK.cx, TRACK.cy, rx, ry, 0, 0, TAU); m.stroke();
-    m.restore();
-  }
-  // Meta a cuadros cruzando el ancho de pista por arriba.
+  // Meta a cuadros cruzando el ancho de pista, en la muestra de salida.
   function finishLine(m) {
-    const topOut = TRACK.cy - TRACK.ryOut, topIn = TRACK.cy - TRACK.ryIn, x = TRACK.finishX;
-    const bandW = 34, rows = 12, dh = (topIn - topOut) / rows;
+    const p = S.SAMP[0], HALF = S.HALF;
+    m.save();
+    m.translate(p.x, p.y);
+    m.rotate(Math.atan2(p.ty, p.tx));
+    const rows = 12, sq = (2 * HALF) / rows;
     for (let i = 0; i < rows; i++) for (let j = 0; j < 2; j++) {
       m.fillStyle = (i + j) % 2 ? '#15121c' : '#f3f0f7';
-      m.fillRect(x - bandW / 2 + j * (bandW / 2), topOut + i * dh, bandW / 2 + 1, dh + 1);
+      m.fillRect(j * sq - sq, -HALF + i * sq, sq + 1, sq + 1);
     }
-  }
-  function ringProps(m, rxf, ryf, count, phase, fn) {
-    for (let i = 0; i < count; i++) {
-      const a = phase + (i / count) * TAU;
-      fn(m, TRACK.cx + rxf * Math.cos(a), TRACK.cy + ryf * Math.sin(a), i);
-    }
+    m.restore();
   }
 
   function paintMap() {
     const m = MAP.getContext('2d');
     m.setTransform(1, 0, 0, 1, 0, 0);
     m.scale(0.5, 0.5); // coordenadas de mundo a media resolución
-    const { cx, cy, rxOut, ryOut, rxIn, ryIn } = TRACK;
+    const HALF = S.HALF;
 
     // Césped base + franjas "cortadas" + parches oscuros
     m.fillStyle = '#3f8140'; m.fillRect(0, 0, TRACK.W, TRACK.H);
     m.fillStyle = 'rgba(255,255,255,0.05)';
-    for (let gy = 0; gy < TRACK.H; gy += 120) m.fillRect(0, gy, TRACK.W, 60);
-    m.fillStyle = 'rgba(18,56,18,0.18)';
-    [[320, 320, 170], [2520, 420, 190], [720, 1500, 210], [2280, 1460, 150], [1440, 250, 120]]
-      .forEach(([px, py, r]) => { m.beginPath(); m.ellipse(px, py, r, r * 0.7, 0, 0, TAU); m.fill(); });
+    for (let gy = 0; gy < TRACK.H; gy += 130) m.fillRect(0, gy, TRACK.W, 65);
+    m.fillStyle = 'rgba(18,56,18,0.16)';
+    [[1900, 1500, 420], [2600, 1700, 260], [1500, 1250, 300]]
+      .forEach(([px, py, r]) => { m.beginPath(); m.ellipse(px, py, r, r * 0.75, 0, 0, TAU); m.fill(); });
 
-    // Asfalto (anillo entre elipse exterior e interior)
-    mapEllipse(m, cx, cy, rxOut, ryOut, '#4a4458');
-    mapEllipse(m, cx, cy, rxIn, ryIn, '#3f8140');
+    m.lineJoin = 'round'; m.lineCap = 'round';
 
-    // Árboles fuera y dentro de la pista
-    ringProps(m, rxOut + 95, ryOut + 95, 14, 0.2, (mm, x, y, i) => drawProp(mm, i % 2 ? 'tree_small' : 'tree_large', x, y, i % 2 ? 120 : 160));
-    ringProps(m, rxIn * 0.58, ryIn * 0.58, 7, 0.5, (mm, x, y, i) => drawProp(mm, i % 2 ? 'tree_small' : 'tree_large', x, y, i % 2 ? 110 : 150));
+    // Pianos rojo/blanco: trazo ancho discontinuo que asoma por el borde del asfalto
+    m.save();
+    m.setLineDash([48, 48]);
+    m.lineWidth = 2 * HALF + 18; m.strokeStyle = '#d94f6a';
+    tracePath(m); m.stroke();
+    m.strokeStyle = '#f3f0f7'; m.lineDashOffset = 48;
+    tracePath(m); m.stroke();
+    m.restore();
 
-    // Pianos rojo/blanco en ambos bordes
-    kerb(m, rxOut - 7, ryOut - 7);
-    kerb(m, rxIn + 7, ryIn + 7);
+    // Asfalto
+    m.lineWidth = 2 * HALF; m.strokeStyle = '#4a4458';
+    tracePath(m); m.stroke();
 
     // Línea central discontinua
     m.save();
-    m.setLineDash([34, 46]); m.lineWidth = 4; m.strokeStyle = 'rgba(255,240,180,0.7)';
-    m.beginPath(); m.ellipse(cx, cy, (rxOut + rxIn) / 2, (ryOut + ryIn) / 2, 0, 0, TAU); m.stroke();
+    m.setLineDash([42, 52]); m.lineWidth = 5; m.strokeStyle = 'rgba(255,240,180,0.65)';
+    tracePath(m); m.stroke();
     m.restore();
 
-    // Muros de llantas pegados a los bordes de pista
-    ringProps(m, rxOut - 2, ryOut - 2, 26, 0.12, (mm, x, y, i) => drawProp(mm, i % 2 ? 'tires_white' : 'tires_red', x, y, 28));
-    ringProps(m, rxIn + 2, ryIn + 2, 16, 0.3, (mm, x, y, i) => drawProp(mm, i % 2 ? 'tires_red' : 'tires_white', x, y, 26));
-
-    // Meta y gradas junto a la salida
+    // Meta
     finishLine(m);
-    drawProp(m, 'tribune_full', cx - 240, cy - ryOut - 60, 300);
-    drawProp(m, 'tribune_full', cx + 240, cy - ryOut - 60, 300);
   }
   paintMap();
 
@@ -748,7 +724,7 @@
     if (now === undefined) now = performance.now();
     fixedUpdate(now);
     updateCountdownOverlay();
-    const rk = renderedSelf() || { x: TRACK.cx - 80, y: TRACK.cy - (TRACK.ryOut + TRACK.ryIn) / 2, angle: 0 };
+    const rk = renderedSelf() || { x: S.SAMP[0].x, y: S.SAMP[0].y, angle: Math.atan2(S.SAMP[0].ty, S.SAMP[0].tx) };
     setupCamera(rk);
     drawGround();
     ctx.setTransform(1, 0, 0, 1, 0, 0);

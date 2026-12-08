@@ -17,8 +17,8 @@
   // Color estable por personaje (para distinguirlos en pista).
   const CHAR_COLOR = {
     sparquis: 'red', chooowy: 'blue', citrico: 'yellow', vinnmonke: 'green',
-    acepedox: 'black', negrito: 'purple', letrel: 'orange', sumamaesnuestra: 'white',
-    haunted: 'black', muesii: 'red',
+    acepedox: 'black', negrito: 'orange', letrel: 'purple', sumamaesnuestra: 'white',
+    haunted: 'green', muesii: 'orange',
   };
   function colorFor(charId) {
     if (CHAR_COLOR[charId]) return CHAR_COLOR[charId];

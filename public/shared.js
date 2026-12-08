@@ -2,79 +2,111 @@
  * Física y pista COMPARTIDAS entre servidor (autoritativo) y cliente (predicción).
  * Mismo código en ambos lados => la predicción del cliente coincide con el servidor.
  * Funciona en Node (module.exports) y en el navegador (window.KartShared).
+ *
+ * La pista ya NO es una elipse: es un CIRCUITO con curvas definido por una línea
+ * central (spline Catmull-Rom cerrado) con un ancho fijo. Los muros son "estar a
+ * más de HALF del centro". El progreso se mide por longitud de arco a lo largo del
+ * camino (robusto para contar vueltas en un trazado curvo).
  */
 (function (root) {
   const TAU = Math.PI * 2;
 
-  // Mundo y pista ovalada (anillo entre elipse exterior e interior)
-  // Pista grande: el perímetro es ~2x el original, así que cada vuelta dura el doble.
+  // Mundo grande para que quepa un circuito con curvas y la vuelta dure.
+  const W = 4200, H = 3000;
+
+  // Puntos guía del circuito (cerrado, sentido horario). La meta está en WP[0],
+  // colocada a MITAD DE LA RECTA superior (no en una curva) para que la salida sea
+  // recta y la parrilla quede sobre asfalto. Forma validada: recta arriba, horquilla
+  // a la derecha, chicane abajo; sin auto-cruces y con margen al borde del mundo.
+  const WP = [
+    { x: 1700, y: 490 }, { x: 2500, y: 500 }, { x: 3050, y: 560 },
+    { x: 3680, y: 1150 }, { x: 3250, y: 1650 }, { x: 3560, y: 2150 },
+    { x: 2800, y: 2560 }, { x: 2000, y: 2340 }, { x: 1550, y: 2600 },
+    { x: 780, y: 2250 }, { x: 560, y: 1500 }, { x: 760, y: 900 },
+    { x: 900, y: 520 },
+  ];
+  const HALF = 175; // medio ancho de pista (ancho total 350)
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function normAngle(a) { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; }
+
+  // Spline Catmull-Rom cerrado -> lista densa de puntos del centro.
+  function catmullClosed(pts, per) {
+    const n = pts.length, out = [];
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+      for (let j = 0; j < per; j++) {
+        const t = j / per, t2 = t * t, t3 = t2 * t;
+        const x = 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
+        const y = 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
+        out.push({ x, y });
+      }
+    }
+    return out;
+  }
+
+  // Muestras del centro con longitud de arco acumulada, tangente y normal.
+  const RAW = catmullClosed(WP, 30);
+  const SAMP = [];
+  let LEN = 0;
+  for (let i = 0; i < RAW.length; i++) {
+    const a = RAW[i], b = RAW[(i + 1) % RAW.length];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1e-6;
+    const tx = dx / len, ty = dy / len;
+    SAMP.push({ x: a.x, y: a.y, s: LEN, tx, ty, nx: -ty, ny: tx });
+    LEN += len;
+  }
+  const NS = SAMP.length;
+
+  // Mundo y pista (cx,cy = centro del mundo, para cámara/fallback)
   const TRACK = {
-    W: 2880,
-    H: 1800,
-    cx: 1440,
-    cy: 900,
-    rxOut: 1280,
-    ryOut: 760,
-    rxIn: 820,
-    ryIn: 400,
+    W, H, cx: W / 2, cy: H / 2,
     totalLaps: 3,
-    // Línea de meta arriba al centro (decorativa; la lógica usa el ángulo acumulado)
-    finishX: 1440,
+    HALF, L: LEN,
+    startX: SAMP[0].x, startY: SAMP[0].y,
   };
+
+  // Índice de la muestra del centro más cercana a (x,y).
+  function projectIndex(x, y) {
+    let bi = 0, bd = Infinity;
+    for (let i = 0; i < NS; i++) {
+      const dx = x - SAMP[i].x, dy = y - SAMP[i].y;
+      const d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; bi = i; }
+    }
+    return bi;
+  }
+  function trackS(x, y) { return SAMP[projectIndex(x, y)].s; }
 
   // Constantes de kart (arcade)
   const K = {
-    ACCEL: 430,
-    BRAKE: 520,
-    REVERSE_ACCEL: 260,
-    FRICTION: 300,
-    MAX_SPEED: 365,
-    MAX_REVERSE: 150,
-    TURN: 3.1, // rad/s a velocidad de giro plena
-    WALL_BOUNCE: 0.35, // cuánta velocidad se conserva al chocar con muro
+    ACCEL: 430, BRAKE: 520, REVERSE_ACCEL: 260, FRICTION: 300,
+    MAX_SPEED: 365, MAX_REVERSE: 150, TURN: 3.1, WALL_BOUNCE: 0.35,
   };
 
-  function clamp(v, a, b) {
-    return v < a ? a : v > b ? b : v;
-  }
-
-  function normAngle(a) {
-    while (a > Math.PI) a -= TAU;
-    while (a < -Math.PI) a += TAU;
-    return a;
-  }
-
-  function ellipseNorm(x, y, rx, ry) {
-    const dx = (x - TRACK.cx) / rx;
-    const dy = (y - TRACK.cy) / ry;
-    return dx * dx + dy * dy;
-  }
-
-  // Empuja el kart dentro del anillo si se sale (muros exterior e interior)
+  // Empuja el kart dentro de la pista si se aleja más de HALF del centro.
+  // Importante: solo frena la componente de velocidad HACIA el muro y conserva el
+  // deslizamiento paralelo, para que no te clave en la pared (antes speed*=0.35 cada
+  // frame te dejaba atascado al rozar una curva).
   function resolveWalls(kart) {
-    // Muro exterior
-    let n = ellipseNorm(kart.x, kart.y, TRACK.rxOut, TRACK.ryOut);
-    if (n > 1) {
-      const f = (1 / Math.sqrt(n)) * 0.998;
-      kart.x = TRACK.cx + (kart.x - TRACK.cx) * f;
-      kart.y = TRACK.cy + (kart.y - TRACK.cy) * f;
-      kart.speed *= K.WALL_BOUNCE;
-    }
-    // Muro interior (infield)
-    n = ellipseNorm(kart.x, kart.y, TRACK.rxIn, TRACK.ryIn);
-    if (n < 1) {
-      const f = (1 / Math.sqrt(n)) * 1.002;
-      kart.x = TRACK.cx + (kart.x - TRACK.cx) * f;
-      kart.y = TRACK.cy + (kart.y - TRACK.cy) * f;
-      kart.speed *= K.WALL_BOUNCE;
+    const p = SAMP[projectIndex(kart.x, kart.y)];
+    const dx = kart.x - p.x, dy = kart.y - p.y;
+    const lat = dx * p.nx + dy * p.ny;   // distancia lateral (con signo)
+    const along = dx * p.tx + dy * p.ty; // avance a lo largo del tramo
+    if (Math.abs(lat) > HALF) {
+      const sign = lat < 0 ? -1 : 1;
+      kart.x = p.x + p.tx * along + p.nx * HALF * sign;
+      kart.y = p.y + p.ty * along + p.ny * HALF * sign;
+      // ¿cuánto apunta el morro hacia el muro? (0 = paralelo, 1 = de frente)
+      const into = Math.cos(kart.angle) * p.nx * sign + Math.sin(kart.angle) * p.ny * sign;
+      if (into > 0) kart.speed *= (1 - 0.6 * into);
     }
   }
 
   // Un paso de simulación (dt fijo). Muta el kart. input = {up,down,left,right}
-  // Efectos: kart.speedMul (multiplicador de velocidad), kart.stunned (sin control).
   function stepKart(kart, input, dt) {
     if (kart.finished) {
-      // Al cruzar meta, frena suave y no cuenta progreso
       kart.speed -= Math.sign(kart.speed) * Math.min(Math.abs(kart.speed), K.FRICTION * 1.5 * dt);
       kart.x += Math.cos(kart.angle) * kart.speed * dt;
       kart.y += Math.sin(kart.angle) * kart.speed * dt;
@@ -84,7 +116,6 @@
 
     const mul = kart.speedMul || 1;
 
-    // Acelerador / freno-reversa (aturdido = sin control y frena fuerte)
     if (kart.stunned) {
       input = { up: false, down: false, left: false, right: false };
       kart.speed -= Math.sign(kart.speed) * Math.min(Math.abs(kart.speed), K.FRICTION * 2.4 * dt);
@@ -100,10 +131,8 @@
     }
     kart.speed = clamp(kart.speed, -K.MAX_REVERSE, K.MAX_SPEED * mul);
 
-    // Dirección (escala con la velocidad; se invierte en reversa).
-    // Damos un giro mínimo aunque estés casi parado: así puedes re-orientarte y
-    // salir si un choque te deja atascado (antes, con velocidad ~0 el volante no
-    // respondía y el kart quedaba "queriendo voltear pero sin poder").
+    // Dirección (escala con la velocidad; giro mínimo aunque estés casi parado,
+    // para poder re-orientarte si un choque te deja atascado).
     const steer = (input.left ? -1 : 0) + (input.right ? 1 : 0);
     let turnScale = clamp(kart.speed / 120, -1, 1);
     if (steer !== 0 && Math.abs(turnScale) < 0.5) {
@@ -112,46 +141,41 @@
     kart.angle += steer * K.TURN * turnScale * dt;
     kart.angle = normAngle(kart.angle);
 
-    // Integración
     kart.x += Math.cos(kart.angle) * kart.speed * dt;
     kart.y += Math.sin(kart.angle) * kart.speed * dt;
 
     resolveWalls(kart);
 
-    // Progreso por ángulo acumulado alrededor del centro (robusto para vueltas)
-    const ang = Math.atan2(kart.y - TRACK.cy, kart.x - TRACK.cx);
-    if (kart.prevAng === undefined || kart.prevAng === null) {
-      kart.prevAng = ang;
-    }
-    const delta = normAngle(ang - kart.prevAng);
-    kart.prevAng = ang;
-    // Ignora saltos imposibles (teleport por muros)
-    if (Math.abs(delta) < 1.2) kart.progress += delta;
+    // Progreso por longitud de arco a lo largo del centro (robusto en curvas).
+    const s = SAMP[projectIndex(kart.x, kart.y)].s;
+    if (kart.prevS === undefined || kart.prevS === null) kart.prevS = s;
+    let d = s - kart.prevS;
+    if (d > LEN / 2) d -= LEN; else if (d < -LEN / 2) d += LEN; // envoltura
+    kart.prevS = s;
+    if (Math.abs(d) < LEN * 0.25) kart.progress += d; // ignora saltos (teleport/muros)
 
-    if (kart.progress >= TRACK.totalLaps * TAU) {
-      kart.finished = true;
-    }
+    if (kart.progress >= TRACK.totalLaps * LEN) kart.finished = true;
   }
 
   function lapOf(kart) {
-    const l = Math.floor(kart.progress / TAU) + 1;
+    const l = Math.floor(kart.progress / LEN) + 1;
     return clamp(l, 1, TRACK.totalLaps);
   }
 
+  // Parrilla escalonada de 2 anchos, detrás de la meta (sobre el camino).
   function makeSpawn(index) {
-    // Parrilla escalonada de 2 anchos (estilo Mario Kart), hacia atrás desde la meta.
-    // Se ancla al óvalo para adaptarse al tamaño de la pista. Separación amplia
-    // (46 en X entre filas, 60 en Y entre carriles) para que no se solapen ni se
-    // atasquen al arrancar: cada kart mide ~28 de diámetro de colisión.
-    const col = index % 2;                // 0 = carril de dentro, 1 = de fuera
+    const p = SAMP[0];
+    const col = index % 2;
     const row = Math.floor(index / 2);
-    const bandMid = TRACK.cy - (TRACK.ryOut + TRACK.ryIn) / 2; // centro del anillo arriba
-    const x = TRACK.cx - 50 - row * 46;   // filas sucesivas, más atrás de la meta
-    const y = bandMid + (col === 0 ? -30 : 30);
-    return { x, y, angle: 0 };
+    const back = 90 + row * 64;           // filas sucesivas hacia atrás de la meta
+    const lane = col === 0 ? -46 : 46;    // dos carriles
+    const x = p.x - p.tx * back + p.nx * lane;
+    const y = p.y - p.ty * back + p.ny * lane;
+    const angle = Math.atan2(p.ty, p.tx);
+    // progress inicial negativo: cruzar la meta 3 veces = 3 vueltas exactas.
+    return { x, y, angle, progress0: -back };
   }
 
-  // Lista mínima de personajes (id + nombre) para el servidor.
   const CHARS = [
     { id: 'sparquis', name: 'Sparquis' },
     { id: 'chooowy', name: 'Chooowy' },
@@ -164,13 +188,8 @@
     { id: 'haunted', name: 'Haunted' },
     { id: 'muesii', name: 'MuesIi' },
   ];
-  function charName(id) {
-    const c = CHARS.find((x) => x.id === id);
-    return c ? c.name : 'Jugador';
-  }
+  function charName(id) { const c = CHARS.find((x) => x.id === id); return c ? c.name : 'Jugador'; }
 
-  // Objetos / armas (creativos, no de Mario Kart). Los iconos se dibujan como SVG
-  // en el cliente (ver itemSVG en game.js); aquí solo nombre y descripción.
   const ITEMS = {
     gun: { name: 'Metralletas', desc: 'Se montan a los lados y disparan al frente; ralentizan al que peguen' },
     missile: { name: 'Misil', desc: 'Proyectil tipo caparazón que hace trompo al impactar' },
@@ -182,28 +201,15 @@
   };
 
   const api = {
-    TAU,
-    TRACK,
-    K,
-    CHARS,
-    charName,
-    ITEMS,
-    clamp,
-    normAngle,
-    ellipseNorm,
-    stepKart,
-    resolveWalls,
-    lapOf,
-    makeSpawn,
+    TAU, TRACK, K, CHARS, charName, ITEMS,
+    clamp, normAngle,
+    stepKart, resolveWalls, lapOf, makeSpawn,
+    // pista
+    SAMP, HALF, projectIndex, trackS,
     DT: 1 / 30,
-    // Radio de colisión del kart (hitbox circular). ~ coincide con el ancho/largo
-    // visible del sprite para que no se vean solaparse. Lo usan servidor y cliente.
     KART_R: 16,
   };
 
-  if (typeof module !== 'undefined' && module.exports) {
-    module.exports = api;
-  } else {
-    root.KartShared = api;
-  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.KartShared = api;
 })(typeof window !== 'undefined' ? window : this);

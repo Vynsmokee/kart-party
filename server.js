@@ -8,7 +8,7 @@ const express = require('express');
 const { Server } = require('socket.io');
 const shared = require('./public/shared.js');
 
-const { TRACK, DT, K, stepKart, resolveWalls, lapOf, makeSpawn, charName, CHARS, normAngle } = shared;
+const { TRACK, DT, K, stepKart, resolveWalls, lapOf, makeSpawn, charName, CHARS, normAngle, SAMP, projectIndex } = shared;
 
 // Radio de colisión de cada kart (hitbox circular en coordenadas de mundo).
 // Definido en shared.js para que servidor y cliente usen el mismo valor.
@@ -111,13 +111,12 @@ function newRoom(code) {
   };
 }
 
-// Posiciones fijas de cajas de objetos: dos "puertas" de 3 cajas cruzando la pista
+// Cajas de objetos: "puertas" de 5 cajas cruzando la pista en varios puntos del circuito.
 const ITEM_BOXES = [];
-[0.7, 2.5, 4.3].forEach((ang) => {
-  [-105, -52, 0, 52, 105].forEach((off) => {
-    const rx = (TRACK.rxOut + TRACK.rxIn) / 2 + off;
-    const ry = (TRACK.ryOut + TRACK.ryIn) / 2 + off * 0.55;
-    ITEM_BOXES.push({ x: TRACK.cx + rx * Math.cos(ang), y: TRACK.cy + ry * Math.sin(ang) });
+[0.14, 0.34, 0.56, 0.78].forEach((frac) => {
+  const p = SAMP[Math.floor(frac * SAMP.length) % SAMP.length];
+  [-120, -60, 0, 60, 120].forEach((off) => {
+    ITEM_BOXES.push({ x: p.x + p.nx * off, y: p.y + p.ny * off });
   });
 });
 
@@ -136,7 +135,7 @@ function newPlayer(id, charId, isBot = false, token = null) {
     botLane: (Math.random() * 2 - 1) * 90,
     // estado físico
     x: 0, y: 0, angle: 0, speed: 0,
-    progress: 0, prevAng: null, finished: false,
+    progress: 0, prevS: null, finished: false,
     finishTime: 0, place: 0,
     // input
     input: { up: false, down: false, left: false, right: false },
@@ -180,8 +179,8 @@ function resetKart(p, index) {
   p.y = s.y;
   p.angle = s.angle;
   p.speed = 0;
-  p.progress = 0;
-  p.prevAng = null;
+  p.progress = s.progress0 || 0; // empieza algo detrás de la meta
+  p.prevS = null;
   p.finished = false;
   p.finishTime = 0;
   p.place = 0;
@@ -284,7 +283,7 @@ function doTeleport(room, p) {
   const cands = top3.filter((q) => q.id !== p.id);
   if (!cands.length) return;
   const target = cands[(Math.random() * cands.length) | 0];
-  for (const f of ['x', 'y', 'angle', 'speed', 'progress', 'prevAng']) {
+  for (const f of ['x', 'y', 'angle', 'speed', 'progress', 'prevS']) {
     const t = p[f]; p[f] = target[f]; target[f] = t;
   }
   pushFx(room, 'tp', p.x, p.y);
@@ -437,18 +436,18 @@ function updateCombat(room, now) {
   room.fx = room.fx.filter((f) => f.until > now);
 }
 
-// IA de bot: persecución pura siguiendo el óvalo en sentido horario
+// IA de bot: sigue la línea central del circuito mirando un poco adelante.
 function botThink(p) {
-  const { cx, cy, rxOut, ryOut, rxIn, ryIn } = TRACK;
-  const ang = Math.atan2(p.y - cy, p.x - cx);
-  const look = ang + 0.42; // apunta adelante
-  const rxL = (rxOut + rxIn) / 2 + p.botLane;
-  const ryL = (ryOut + ryIn) / 2 + p.botLane * 0.6;
-  const tx = cx + rxL * Math.cos(look);
-  const ty = cy + ryL * Math.sin(look);
+  const i = projectIndex(p.x, p.y);
+  const ahead = SAMP[(i + 14) % SAMP.length]; // ~mira adelante en el camino
+  const lane = (p.botLane || 0) * 0.6;         // carril propio (dentro del ancho)
+  const tx = ahead.x + ahead.nx * lane;
+  const ty = ahead.y + ahead.ny * lane;
   const diff = normAngle(Math.atan2(ty - p.y, tx - p.x) - p.angle);
   const input = { up: true, down: false, left: diff < -0.05, right: diff > 0.05 };
-  if (p.speed > p.botSkill * K.MAX_SPEED) input.up = false; // limita velocidad punta
+  // En curvas cerradas, levanta un poco el pie para no estrellarse.
+  const cap = p.botSkill * K.MAX_SPEED * (Math.abs(diff) > 0.7 ? 0.6 : 1);
+  if (p.speed > cap) input.up = false;
   return input;
 }
 
