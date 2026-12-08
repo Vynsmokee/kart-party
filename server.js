@@ -11,8 +11,8 @@ const shared = require('./public/shared.js');
 const { TRACK, DT, K, stepKart, resolveWalls, lapOf, makeSpawn, charName, CHARS, normAngle } = shared;
 
 // Radio de colisión de cada kart (hitbox circular en coordenadas de mundo).
-// El casco del kart mide ~25 de ancho, así que ~13 de radio es "tocarse" de verdad.
-const KART_R = 14;
+// Definido en shared.js para que servidor y cliente usen el mismo valor.
+const KART_R = shared.KART_R;
 
 // Evita que los karts se atraviesen. En vez de frenar a los dos, hace un empujón:
 // solo cuando se están acercando, el que embiste pierde algo de velocidad y al de

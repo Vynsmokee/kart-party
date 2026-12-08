@@ -196,6 +196,9 @@
     lapOf,
     makeSpawn,
     DT: 1 / 30,
+    // Radio de colisión del kart (hitbox circular). ~ coincide con el ancho/largo
+    // visible del sprite para que no se vean solaparse. Lo usan servidor y cliente.
+    KART_R: 16,
   };
 
   if (typeof module !== 'undefined' && module.exports) {
