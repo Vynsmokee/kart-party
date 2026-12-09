@@ -110,6 +110,12 @@
   const K = {
     ACCEL: 330, BRAKE: 460, REVERSE_ACCEL: 210, FRICTION: 300,
     MAX_SPEED: 270, MAX_REVERSE: 115, TURN: 3.1, WALL_BOUNCE: 0.35,
+    // Agarre lateral: cuánto se disipa el derrape por segundo. Alto = el kart va
+    // justo a donde apunta (poco patina). GRIP_SLIP le resta agarre a alta
+    // velocidad, así en recta agarra y en curva rápida DERRAPA un poco (estilo MK).
+    GRIP: 26, GRIP_SLIP: 14,
+    // Rebote en choque kart-kart (0 = se quedan pegados, 1 = rebote elástico).
+    REST: 0.12,
   };
 
   // Empuja el kart dentro de la pista si se aleja más de HALF del centro.
@@ -125,51 +131,87 @@
       const sign = lat < 0 ? -1 : 1;
       kart.x = p.x + p.tx * along + p.nx * HALF * sign;
       kart.y = p.y + p.ty * along + p.ny * HALF * sign;
-      // ¿cuánto apunta el morro hacia el muro? (0 = paralelo, 1 = de frente)
-      const into = Math.cos(kart.angle) * p.nx * sign + Math.sin(kart.angle) * p.ny * sign;
-      if (into > 0) kart.speed *= (1 - 0.6 * into);
+      const outx = p.nx * sign, outy = p.ny * sign; // dirección hacia el muro
+      if (kart.vx !== undefined) {
+        // Quita la parte de la velocidad que entra en el muro (resbalas a lo largo)
+        // y deja un pelín de rebote. Así no te clavas: conservas el avance paralelo.
+        const vn = kart.vx * outx + kart.vy * outy;
+        if (vn > 0) {
+          kart.vx -= outx * vn * (1 + K.WALL_BOUNCE);
+          kart.vy -= outy * vn * (1 + K.WALL_BOUNCE);
+          kart.speed = kart.vx * Math.cos(kart.angle) + kart.vy * Math.sin(kart.angle);
+        }
+      } else {
+        const into = Math.cos(kart.angle) * outx + Math.sin(kart.angle) * outy;
+        if (into > 0) kart.speed *= (1 - 0.6 * into);
+      }
     }
   }
 
   // Un paso de simulación (dt fijo). Muta el kart. input = {up,down,left,right}
   function stepKart(kart, input, dt) {
+    // El kart ahora tiene VELOCIDAD como vector (vx,vy), no solo "va a donde apunta".
+    // Eso permite derrape en curva y choques con empuje. kart.speed sigue siendo la
+    // velocidad HACIA ADELANTE (para HUD, giro y muros).
+    if (kart.vx === undefined) {
+      kart.vx = Math.cos(kart.angle) * (kart.speed || 0);
+      kart.vy = Math.sin(kart.angle) * (kart.speed || 0);
+    }
+
     if (kart.finished) {
-      kart.speed -= Math.sign(kart.speed) * Math.min(Math.abs(kart.speed), K.FRICTION * 1.5 * dt);
-      kart.x += Math.cos(kart.angle) * kart.speed * dt;
-      kart.y += Math.sin(kart.angle) * kart.speed * dt;
+      const sp = Math.hypot(kart.vx, kart.vy);
+      if (sp > 1e-4) { const ns = Math.max(0, sp - K.FRICTION * 1.5 * dt); kart.vx *= ns / sp; kart.vy *= ns / sp; }
+      kart.speed = kart.vx * Math.cos(kart.angle) + kart.vy * Math.sin(kart.angle);
+      kart.x += kart.vx * dt; kart.y += kart.vy * dt;
       resolveWalls(kart);
       return;
     }
 
     const mul = kart.speedMul || 1;
 
+    // Descompone la velocidad en ADELANTE (fwd) y LATERAL (lat) según el rumbo.
+    const hx = Math.cos(kart.angle), hy = Math.sin(kart.angle);
+    let fwd = kart.vx * hx + kart.vy * hy;
+    let lat = -kart.vx * hy + kart.vy * hx;
+
+    let steer = (input.left ? -1 : 0) + (input.right ? 1 : 0);
     if (kart.stunned) {
-      input = { up: false, down: false, left: false, right: false };
-      kart.speed -= Math.sign(kart.speed) * Math.min(Math.abs(kart.speed), K.FRICTION * 2.4 * dt);
+      steer = 0;
+      fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), K.FRICTION * 2.4 * dt);
     } else if (input.up) {
-      kart.speed += K.ACCEL * mul * dt;
+      fwd += K.ACCEL * mul * dt;
     } else if (input.down) {
-      if (kart.speed > 0) kart.speed -= K.BRAKE * dt;
-      else kart.speed -= K.REVERSE_ACCEL * dt;
+      if (fwd > 0) fwd -= K.BRAKE * dt;
+      else fwd -= K.REVERSE_ACCEL * dt;
     } else {
       const fr = K.FRICTION * dt;
-      if (kart.speed > 0) kart.speed = Math.max(0, kart.speed - fr);
-      else kart.speed = Math.min(0, kart.speed + fr);
+      if (fwd > 0) fwd = Math.max(0, fwd - fr);
+      else fwd = Math.min(0, fwd + fr);
     }
-    kart.speed = clamp(kart.speed, -K.MAX_REVERSE, K.MAX_SPEED * mul);
+    fwd = clamp(fwd, -K.MAX_REVERSE, K.MAX_SPEED * mul);
 
-    // Dirección (escala con la velocidad; giro mínimo aunque estés casi parado,
-    // para poder re-orientarte si un choque te deja atascado).
-    const steer = (input.left ? -1 : 0) + (input.right ? 1 : 0);
-    let turnScale = clamp(kart.speed / 120, -1, 1);
+    // Dirección (escala con la velocidad; giro mínimo aunque estés casi parado).
+    let turnScale = clamp(fwd / 120, -1, 1);
     if (steer !== 0 && Math.abs(turnScale) < 0.5) {
-      turnScale = 0.5 * (kart.speed < -1 ? -1 : 1);
+      turnScale = 0.5 * (fwd < -1 ? -1 : 1);
     }
     kart.angle += steer * K.TURN * turnScale * dt;
     kart.angle = normAngle(kart.angle);
 
-    kart.x += Math.cos(kart.angle) * kart.speed * dt;
-    kart.y += Math.sin(kart.angle) * kart.speed * dt;
+    // AGARRE: el derrape (lat) se disipa. A más velocidad, menos agarre -> en curva
+    // rápida el morro apunta antes que la trayectoria y patinas un poco (como MK64).
+    const slip = clamp(Math.abs(fwd) / K.MAX_SPEED, 0, 1);
+    const grip = clamp((K.GRIP - K.GRIP_SLIP * slip) * dt, 0, 1);
+    lat *= (1 - grip);
+
+    // Reconstruye la velocidad con el NUEVO rumbo.
+    const hx2 = Math.cos(kart.angle), hy2 = Math.sin(kart.angle);
+    kart.vx = hx2 * fwd - hy2 * lat;
+    kart.vy = hy2 * fwd + hx2 * lat;
+    kart.speed = fwd;
+
+    kart.x += kart.vx * dt;
+    kart.y += kart.vy * dt;
 
     resolveWalls(kart);
 

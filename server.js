@@ -13,45 +13,70 @@ const { TRACK, DT, K, stepKart, resolveWalls, lapOf, makeSpawn, charName, CHARS,
 // Radio de colisión de cada kart (hitbox circular en coordenadas de mundo).
 // Definido en shared.js para que servidor y cliente usen el mismo valor.
 const KART_R = shared.KART_R;
+const KART_REST = K.REST; // rebote en choque kart-kart (de shared.js)
 
 // Evita que los karts se atraviesen. En vez de frenar a los dos, hace un empujón:
 // solo cuando se están acercando, el que embiste pierde algo de velocidad y al de
 // delante lo empuja hacia adelante. Sin sangrado continuo de velocidad.
 function resolveKartCollisions(room) {
   const ps = [...room.players.values()].filter((p) => !p.finished);
+  const n = ps.length;
+  if (n < 2) return;
   const min = KART_R * 2;
-  for (let i = 0; i < ps.length; i++) {
-    for (let j = i + 1; j < ps.length; j++) {
+
+  // 1) Respuesta de velocidad por IMPULSO (una sola pasada). Usa la velocidad real
+  //    (vx,vy) de cada kart. Al chocar, solo se transfiere la componente a lo largo
+  //    de la normal del choque: si embistes a uno por detrás, tú pierdes algo de
+  //    velocidad y a él lo empujas hacia adelante — "un empujoncito", justo lo pedido.
+  //    Un roce de lado apenas intercambia nada. Masas iguales -> reparto mitad y mitad.
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
       const a = ps[i], b = ps[j];
-      let dx = b.x - a.x, dy = b.y - a.y;
-      let d2 = dx * dx + dy * dy;
-      if (d2 >= min * min) continue;
-      let d = Math.sqrt(d2);
-      let nx, ny;
-      if (d > 0.001) { nx = dx / d; ny = dy / d; } // normal de a -> b
-      else { nx = 1; ny = 0; d = 0.001; }          // exactamente encima
-      // 1) separación posicional (nunca se solapan)
-      const push = (min - d) / 2;
-      a.x -= nx * push; a.y -= ny * push;
-      b.x += nx * push; b.y += ny * push;
-
-      // 2) respuesta de velocidad SOLO si se acercan
-      const an = Math.cos(a.angle) * nx + Math.sin(a.angle) * ny; // a hacia b (+)
-      const bn = Math.cos(b.angle) * nx + Math.sin(b.angle) * ny; // b hacia b (alejándose +)
-      const closing = a.speed * an - b.speed * bn; // >0 si la distancia se reduce
-      if (closing > 0) {
-        const imp = Math.min(closing, 160) * 0.35; // golpe suave y acotado
-        // el que avanza hacia el otro frena un poco; al de delante lo empuja
-        if (an > 0) a.speed = Math.max(0, a.speed - imp * an);
-        else a.speed += imp * (-an) * 0.6;
-        if (bn < 0) b.speed = Math.max(0, b.speed - imp * (-bn));
-        else b.speed += imp * bn * 0.6;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= min * min || d2 < 1e-6) continue;
+      const d = Math.sqrt(d2);
+      const nx = dx / d, ny = dy / d; // normal de a -> b
+      if (a.vx === undefined || b.vx === undefined) continue;
+      const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny; // <0 si se acercan
+      if (rel < 0) {
+        const j2 = -(1 + KART_REST) * rel * 0.5; // impulso por kart (masas iguales)
+        a.vx -= j2 * nx; a.vy -= j2 * ny;
+        b.vx += j2 * nx; b.vy += j2 * ny;
+        a.speed = a.vx * Math.cos(a.angle) + a.vy * Math.sin(a.angle);
+        b.speed = b.vx * Math.cos(b.angle) + b.vy * Math.sin(b.angle);
       }
-
-      // tras separarlos, respeta los muros de la pista
-      resolveWalls(a); resolveWalls(b);
     }
   }
+
+  // 2) Separación POSICIONAL por relajación: varias iteraciones. Con un solo pase,
+  //    un kart atrapado entre dos (o entre uno y un muro) nunca se destraba porque
+  //    las correcciones se pisan unas a otras y vibras en el sitio. Iterando, el
+  //    empujón se propaga por toda la fila: el de delante cede, y el montón se abre.
+  const ITERS = 6;
+  for (let it = 0; it < ITERS; it++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const a = ps[i], b = ps[j];
+        let dx = b.x - a.x, dy = b.y - a.y;
+        let d2 = dx * dx + dy * dy;
+        if (d2 >= min * min) continue;
+        let d = Math.sqrt(d2), nx, ny;
+        if (d > 0.001) { nx = dx / d; ny = dy / d; }
+        else { nx = Math.cos(a.angle + 0.1); ny = Math.sin(a.angle + 0.1); d = 0.001; } // justo encima: sepáralos por el morro
+        const push = (min - d) / 2 + 0.01; // +épsilon para no quedarse pegado
+        a.x -= nx * push; a.y -= ny * push;
+        b.x += nx * push; b.y += ny * push;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+
+  // 3) Muros al final (una vez por kart). Hacerlo dentro de cada pareja volvía a
+  //    meter karts unos dentro de otros.
+  for (let i = 0; i < n; i++) resolveWalls(ps[i]);
 }
 
 const app = express();

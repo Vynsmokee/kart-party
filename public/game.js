@@ -17,6 +17,12 @@
   let racing = false;
   let myKart = null;
   let myKartPrev = null;
+  // Error entre lo que ya estabas viendo y el nuevo estado autoritativo+predicho.
+  // En vez de teletransportar el kart en cada snapshot (lo que se sentía como un
+  // "tirón"/devolverse al girar), absorbemos la diferencia aquí y la vamos diluyendo
+  // frame a frame en renderedSelf(). Solo para errores pequeños; un salto grande
+  // (teleport/golpe) se deja chasquear.
+  let corr = { x: 0, y: 0, angle: 0 };
   let pending = [];
   let seq = 0;
   const input = { up: false, down: false, left: false, right: false };
@@ -245,15 +251,33 @@
 
   // ---------- Predicción / reconciliación ----------
   function reconcile(self) {
+    // Dónde estaba el kart EN PANTALLA justo antes de corregir (predicción + corr).
+    const before = renderedSelf();
+
     if (!myKart) myKart = {};
     myKart.x = self.x; myKart.y = self.y;
     myKart.angle = self.angle; myKart.speed = self.speed;
     myKart.progress = self.progress; myKart.finished = self.finished;
     myKart.speedMul = self.smul || 1; myKart.stunned = !!self.stun;
+    // El snapshot manda posición/ángulo/velocidad-adelante; reconstruimos el vector
+    // de velocidad a partir del rumbo. El poco derrape lateral se vuelve a formar en
+    // los pasos que replayamos abajo, y el suavizado (corr) tapa la mínima diferencia.
+    myKart.vx = Math.cos(self.angle) * self.speed;
+    myKart.vy = Math.sin(self.angle) * self.speed;
     myKart.prevS = S.trackS(self.x, self.y);
     pending = pending.filter((p) => p.seq > self.lastSeq);
     for (const p of pending) { stepKart(myKart, p.input, DT); resolveSelfCollision(); }
     myKartPrev = { x: myKart.x, y: myKart.y, angle: myKart.angle };
+    acc = 0; // el nuevo estado predicho es "ahora": sin lerp pendiente
+
+    // Absorbe la diferencia para no saltar. La parte que exceda los límites SÍ se
+    // chasquea (así un teleport o un empujón fuerte se ven instantáneos).
+    if (before) {
+      const MAXD = 90, MAXA = 0.5;
+      corr.x = S.clamp(before.x - myKart.x, -MAXD, MAXD);
+      corr.y = S.clamp(before.y - myKart.y, -MAXD, MAXD);
+      corr.angle = S.clamp(S.normAngle(before.angle - myKart.angle), -MAXA, MAXA);
+    }
   }
 
   // ---------- Input ----------
@@ -301,6 +325,7 @@
   // La parrilla (todos en la línea) y la cuenta atrás se pintan desde los snapshots.
   function startCountdown() {
     myKart = null; myKartPrev = null; pending = []; seq = 0; snapshots = []; lastSnap = null; racing = false;
+    corr = { x: 0, y: 0, angle: 0 };
     cdLeft = null; cdAt = 0; cdKey = '';
     show('screen-race');
     resizeCanvas();
@@ -426,7 +451,7 @@
 
   // Parámetros de cámara (ajustables)
   const CAM = { HORIZON: 0.44, HEIGHT: 82, BACK: 185, FOCAL: 0.95, ROW: 3 };
-  let acc = 0, lastT = performance.now();
+  let acc = 0, lastT = performance.now(), lastFrameT = performance.now();
   let camX = TRACK.cx, camY = TRACK.cy, ef = { x: 1, y: 0 }, es = { x: 0, y: 1 }, hY = 0, FOCAL = 600;
 
   // Colisión en la PREDICCIÓN local: empuja tu kart fuera de los demás (posiciones
@@ -436,20 +461,30 @@
     if (!myKart || !lastSnap) return;
     const min = S.KART_R * 2;
     const renderTime = performance.now() - INTERP_MS;
+    // Posiciones (interpoladas) de los rivales una sola vez.
+    const obst = [];
     for (const q of lastSnap.players) {
       if (q.id === me.id || q.finished) continue;
-      // Usa la posición INTERPOLADA (la que ves en pantalla), no la cruda del snapshot,
-      // para que choques justo donde está dibujado el otro kart.
-      const pos = interpolated(q.id, renderTime) || q;
-      let dx = myKart.x - pos.x, dy = myKart.y - pos.y;
-      let d2 = dx * dx + dy * dy;
-      if (d2 >= min * min) continue;
-      let d = Math.sqrt(d2), nx, ny;
-      if (d > 0.001) { nx = dx / d; ny = dy / d; } else { nx = 1; ny = 0; d = 0.001; }
-      const push = min - d;
-      myKart.x += nx * push; myKart.y += ny * push;
+      obst.push(interpolated(q.id, renderTime) || q);
     }
-    S.resolveWalls(myKart);
+    // Relajación: igual que en el servidor, varias pasadas para que si quedas
+    // encajonado entre dos (o entre uno y un muro) te vayas destrabando en vez de
+    // vibrar pegado.
+    for (let it = 0; it < 4; it++) {
+      let moved = false;
+      for (const pos of obst) {
+        let dx = myKart.x - pos.x, dy = myKart.y - pos.y;
+        let d2 = dx * dx + dy * dy;
+        if (d2 >= min * min) continue;
+        let d = Math.sqrt(d2), nx, ny;
+        if (d > 0.001) { nx = dx / d; ny = dy / d; }
+        else { nx = Math.cos(myKart.angle + 0.1); ny = Math.sin(myKart.angle + 0.1); d = 0.001; }
+        myKart.x += nx * (min - d + 0.01); myKart.y += ny * (min - d + 0.01);
+        moved = true;
+      }
+      S.resolveWalls(myKart);
+      if (!moved) break;
+    }
   }
 
   function fixedUpdate(now) {
@@ -486,13 +521,22 @@
 
   function renderedSelf() {
     if (!myKart) return null;
-    if (!myKartPrev) return { x: myKart.x, y: myKart.y, angle: myKart.angle };
+    if (!myKartPrev) return { x: myKart.x + corr.x, y: myKart.y + corr.y, angle: myKart.angle + corr.angle };
     const al = S.clamp(acc / DT, 0, 1);
     return {
-      x: lerp(myKartPrev.x, myKart.x, al),
-      y: lerp(myKartPrev.y, myKart.y, al),
-      angle: lerpAngle(myKartPrev.angle, myKart.angle, al),
+      x: lerp(myKartPrev.x, myKart.x, al) + corr.x,
+      y: lerp(myKartPrev.y, myKart.y, al) + corr.y,
+      angle: lerpAngle(myKartPrev.angle, myKart.angle, al) + corr.angle,
     };
+  }
+
+  // Diluye el error de reconciliación (~110 ms). Se llama una vez por frame dibujado.
+  function decayCorr(dt) {
+    const k = Math.exp(-dt / 0.11);
+    corr.x *= k; corr.y *= k; corr.angle *= k;
+    if (Math.abs(corr.x) < 0.05) corr.x = 0;
+    if (Math.abs(corr.y) < 0.05) corr.y = 0;
+    if (Math.abs(corr.angle) < 0.001) corr.angle = 0;
   }
 
   function setupCamera(rk) {
@@ -726,6 +770,9 @@
     requestAnimationFrame(frameLoop);
     if (!$('screen-race').classList.contains('active')) return;
     if (now === undefined) now = performance.now();
+    let fdt = (now - lastFrameT) / 1000; lastFrameT = now;
+    if (fdt > 0.1) fdt = 0.1;
+    decayCorr(fdt);
     fixedUpdate(now);
     updateCountdownOverlay();
     const rk = renderedSelf() || { x: S.SAMP[0].x, y: S.SAMP[0].y, angle: Math.atan2(S.SAMP[0].ty, S.SAMP[0].tx) };
