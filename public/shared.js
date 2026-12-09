@@ -26,6 +26,7 @@
     { x: 900, y: 520 },
   ];
   const HALF = 175; // medio ancho de pista (ancho total 350)
+  const KART_R = 18; // radio de colisión del kart
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function normAngle(a) { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; }
@@ -108,47 +109,60 @@
 
   // Constantes de kart (arcade). Velocidad estilo "100cc": más tranquila que antes.
   const K = {
-    ACCEL: 330, BRAKE: 460, REVERSE_ACCEL: 210, FRICTION: 300,
+    ACCEL: 150, BRAKE: 460, REVERSE_ACCEL: 210, FRICTION: 300,
     MAX_SPEED: 270, MAX_REVERSE: 115, TURN: 3.1, WALL_BOUNCE: 0.35,
+    // Aceleración NO lineal estilo MK64 (tabla gKartAcceleration del decomp,
+    // reimplementada): fuerte al salir, se aplana cerca del tope. Índice = en qué
+    // décimo de la velocidad máxima vas. Multiplica a ACCEL.
+    ACCEL_CURVE: [2.0, 2.0, 2.0, 1.6, 1.4, 1.2, 1.0, 0.8, 0.6, 0.4],
+    // DRIFT + MINI-TURBO (hop + derrape + turbo al soltar), basado en el decomp:
+    // mantienes el botón de derrape girando; carga por tiempo; al soltar sale boost.
+    DRIFT_MIN_SPEED: 95,   // velocidad mínima para poder derrapar
+    DRIFT_TURN: 1.45,      // el giro se cierra más al derrapar (sin sobre-girar)
+    DRIFT_GRIP: 9,         // agarre algo más bajo que lo normal -> desliza al derrapar
+    MT_CHARGE1: 0.55,      // s de derrape para el mini-turbo chico (chispa azul)
+    MT_CHARGE2: 1.30,      // s para el grande (chispa naranja)
+    MT_BOOST1: 0.80,       // s de boost chico
+    MT_BOOST2: 1.30,       // s de boost grande
+    MT_SPEED_MUL: 1.28,    // sube el tope de velocidad durante el boost
+    MT_PUSH: 520,          // empuje extra durante el boost (como boostPower del decomp)
+    HOP_TIME: 0.30,        // duración del saltito (cosmético)
+    HOP_HEIGHT: 9,         // alto del saltito en px (para el render)
     // Agarre lateral: cuánto se disipa el derrape por segundo. Alto = el kart va
     // justo a donde apunta (poco patina). GRIP_SLIP le resta agarre a alta
     // velocidad, así en recta agarra y en curva rápida DERRAPA un poco (estilo MK).
-    GRIP: 26, GRIP_SLIP: 14,
+    // Más GRIP_SLIP = a tope de velocidad casi no agarra -> el derrape se SIENTE
+    // (el morro apunta a la curva mientras el kart sigue abriéndose).
+    GRIP: 30, GRIP_SLIP: 20,
     // Rebote en choque kart-kart (0 = se quedan pegados, 1 = rebote elástico).
     REST: 0.12,
+    // GRAMA: fuera del asfalto puedes pasar, pero lento. Tope de velocidad bajo
+    // (GRASS_MAX), aceleración débil (GRASS_ACCEL) y, si entras rápido, la velocidad
+    // SANGRA hasta el tope (GRASS_DRAG). Con nitro no se aplica nada (champiñón MK).
+    GRASS_MAX: 95, GRASS_ACCEL: 0.4, GRASS_DRAG: 300, GRASS_GRIP: 60,
   };
 
-  // Empuja el kart dentro de la pista si se aleja más de HALF del centro.
-  // Importante: solo frena la componente de velocidad HACIA el muro y conserva el
-  // deslizamiento paralelo, para que no te clave en la pared (antes speed*=0.35 cada
-  // frame te dejaba atascado al rozar una curva).
+  // La PISTA ya no es un muro: fuera del asfalto hay grama (se penaliza con fricción
+  // en stepKart). Aquí solo impedimos salir del MUNDO: un borde exterior duro con un
+  // pelín de rebote, para que no te vayas al infinito.
   function resolveWalls(kart) {
-    const p = SAMP[projectIndex(kart.x, kart.y)];
-    const dx = kart.x - p.x, dy = kart.y - p.y;
-    const lat = dx * p.nx + dy * p.ny;   // distancia lateral (con signo)
-    const along = dx * p.tx + dy * p.ty; // avance a lo largo del tramo
-    if (Math.abs(lat) > HALF) {
-      const sign = lat < 0 ? -1 : 1;
-      kart.x = p.x + p.tx * along + p.nx * HALF * sign;
-      kart.y = p.y + p.ty * along + p.ny * HALF * sign;
-      const outx = p.nx * sign, outy = p.ny * sign; // dirección hacia el muro
-      if (kart.vx !== undefined) {
-        // Quita la parte de la velocidad que entra en el muro (resbalas a lo largo)
-        // y deja un pelín de rebote. Así no te clavas: conservas el avance paralelo.
-        const vn = kart.vx * outx + kart.vy * outy;
-        if (vn > 0) {
-          kart.vx -= outx * vn * (1 + K.WALL_BOUNCE);
-          kart.vy -= outy * vn * (1 + K.WALL_BOUNCE);
-          kart.speed = kart.vx * Math.cos(kart.angle) + kart.vy * Math.sin(kart.angle);
-        }
-      } else {
-        const into = Math.cos(kart.angle) * outx + Math.sin(kart.angle) * outy;
-        if (into > 0) kart.speed *= (1 - 0.6 * into);
-      }
+    const r = KART_R;
+    let ox = 0, oy = 0;
+    if (kart.x < r) { kart.x = r; ox = 1; }
+    else if (kart.x > W - r) { kart.x = W - r; ox = -1; }
+    if (kart.y < r) { kart.y = r; oy = 1; }
+    else if (kart.y > H - r) { kart.y = H - r; oy = -1; }
+    if ((ox || oy) && kart.vx !== undefined) {
+      // anula la velocidad que empuja hacia fuera del mundo (resbalas por el borde)
+      if (ox > 0 && kart.vx < 0) kart.vx = -kart.vx * K.WALL_BOUNCE;
+      if (ox < 0 && kart.vx > 0) kart.vx = -kart.vx * K.WALL_BOUNCE;
+      if (oy > 0 && kart.vy < 0) kart.vy = -kart.vy * K.WALL_BOUNCE;
+      if (oy < 0 && kart.vy > 0) kart.vy = -kart.vy * K.WALL_BOUNCE;
+      kart.speed = kart.vx * Math.cos(kart.angle) + kart.vy * Math.sin(kart.angle);
     }
   }
 
-  // Un paso de simulación (dt fijo). Muta el kart. input = {up,down,left,right}
+  // Un paso de simulación (dt fijo). Muta el kart. input = {up,down,left,right,drift}
   function stepKart(kart, input, dt) {
     // El kart ahora tiene VELOCIDAD como vector (vx,vy), no solo "va a donde apunta".
     // Eso permite derrape en curva y choques con empuje. kart.speed sigue siendo la
@@ -169,17 +183,67 @@
 
     const mul = kart.speedMul || 1;
 
-    // Descompone la velocidad en ADELANTE (fwd) y LATERAL (lat) según el rumbo.
+    // ¿Estás sobre la GRAMA? (lateral al centro de la pista > medio ancho). Con nitro
+    // (boosting) la grama no te penaliza: pasas como con champiñón de Mario Kart.
+    const pg = SAMP[projectIndex(kart.x, kart.y)];
+    const latDist = (kart.x - pg.x) * pg.nx + (kart.y - pg.y) * pg.ny;
+    const onGrass = Math.abs(latDist) > HALF && !kart.boosting;
+
+    // Velocidad hacia adelante ACTUAL (para escalar el giro y detectar derrape).
+    const spNow = kart.vx * Math.cos(kart.angle) + kart.vy * Math.sin(kart.angle);
+    if (kart.mtBoost === undefined) kart.mtBoost = 0;
+
+    // --- DRIFT (hop + derrape) / MINI-TURBO, estilo MK64 ---
+    const steerRaw = (input.left ? -1 : 0) + (input.right ? 1 : 0);
+    const wantDrift = !!input.drift && !kart.stunned && !onGrass;
+    if (kart.drifting) {
+      if (!wantDrift || spNow < K.DRIFT_MIN_SPEED * 0.5) {
+        // Soltaste el derrape: cobra el mini-turbo según cuánto cargaste.
+        if ((kart.driftCharge || 0) >= K.MT_CHARGE2) kart.mtBoost = Math.max(kart.mtBoost, K.MT_BOOST2);
+        else if ((kart.driftCharge || 0) >= K.MT_CHARGE1) kart.mtBoost = Math.max(kart.mtBoost, K.MT_BOOST1);
+        kart.drifting = false; kart.driftCharge = 0;
+      } else {
+        kart.driftCharge = (kart.driftCharge || 0) + dt; // sigue cargando
+      }
+    } else if (wantDrift && spNow >= K.DRIFT_MIN_SPEED && steerRaw !== 0) {
+      kart.drifting = true;
+      kart.driftDir = steerRaw;     // la dirección del derrape queda fijada
+      kart.driftCharge = 0;
+      kart.hop = K.HOP_TIME;        // saltito cosmético al iniciar
+    }
+    if (kart.hop > 0) kart.hop = Math.max(0, kart.hop - dt);
+
+    // 1) DIRECCIÓN: gira SOLO el rumbo (el morro). Al derrapar gira más cerrado y
+    //    hacia la dirección fijada; puedes modular apretando al mismo lado o al contrario.
+    let steer, turnMul;
+    if (kart.drifting) {
+      steer = kart.driftDir;
+      turnMul = K.DRIFT_TURN;
+      if (steerRaw === kart.driftDir) turnMul *= 1.12;
+      else if (steerRaw === -kart.driftDir) turnMul *= 0.68;
+    } else {
+      steer = kart.stunned ? 0 : steerRaw;
+      turnMul = 1;
+    }
+    let turnScale = clamp(spNow / 120, -1, 1);
+    if (steer !== 0 && Math.abs(turnScale) < 0.5) {
+      turnScale = 0.5 * (spNow < -1 ? -1 : 1);
+    }
+    kart.angle += steer * K.TURN * turnMul * turnScale * dt;
+    kart.angle = normAngle(kart.angle);
+
+    // 2) Descompón la velocidad del mundo sobre el NUEVO rumbo (así aparece el derrape).
     const hx = Math.cos(kart.angle), hy = Math.sin(kart.angle);
     let fwd = kart.vx * hx + kart.vy * hy;
     let lat = -kart.vx * hy + kart.vy * hx;
 
-    let steer = (input.left ? -1 : 0) + (input.right ? 1 : 0);
+    // 3) Motor con aceleración NO lineal (curva MK64): fuerte abajo, floja arriba.
     if (kart.stunned) {
-      steer = 0;
       fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), K.FRICTION * 2.4 * dt);
     } else if (input.up) {
-      fwd += K.ACCEL * mul * dt;
+      const f = clamp(Math.abs(fwd) / K.MAX_SPEED, 0, 0.999);
+      const curve = K.ACCEL_CURVE[Math.floor(f * 10)];
+      fwd += K.ACCEL * curve * mul * (onGrass ? K.GRASS_ACCEL : 1) * dt;
     } else if (input.down) {
       if (fwd > 0) fwd -= K.BRAKE * dt;
       else fwd -= K.REVERSE_ACCEL * dt;
@@ -188,26 +252,34 @@
       if (fwd > 0) fwd = Math.max(0, fwd - fr);
       else fwd = Math.min(0, fwd + fr);
     }
-    fwd = clamp(fwd, -K.MAX_REVERSE, K.MAX_SPEED * mul);
 
-    // Dirección (escala con la velocidad; giro mínimo aunque estés casi parado).
-    let turnScale = clamp(fwd / 120, -1, 1);
-    if (steer !== 0 && Math.abs(turnScale) < 0.5) {
-      turnScale = 0.5 * (fwd < -1 ? -1 : 1);
+    // Empuje del MINI-TURBO (además del motor), y cuenta atrás del boost.
+    if (kart.mtBoost > 0) {
+      if (!onGrass) fwd += K.MT_PUSH * dt;
+      kart.mtBoost = Math.max(0, kart.mtBoost - dt);
     }
-    kart.angle += steer * K.TURN * turnScale * dt;
-    kart.angle = normAngle(kart.angle);
 
-    // AGARRE: el derrape (lat) se disipa. A más velocidad, menos agarre -> en curva
-    // rápida el morro apunta antes que la trayectoria y patinas un poco (como MK64).
+    // Límites: el tope de velocidad sube durante el mini-turbo.
+    const topMul = (kart.mtBoost > 0 ? K.MT_SPEED_MUL : 1) * mul;
+    if (onGrass) {
+      if (fwd > K.GRASS_MAX) fwd = Math.max(K.GRASS_MAX, fwd - K.GRASS_DRAG * dt);
+      else fwd = clamp(fwd, -K.MAX_REVERSE, K.GRASS_MAX);
+    } else {
+      fwd = clamp(fwd, -K.MAX_REVERSE, K.MAX_SPEED * topMul);
+    }
+
+    // 4) AGARRE: el derrape (lat) se disipa. Menos agarre a más velocidad -> patinas
+    //    en curva rápida. Al DERRAPAR el agarre es muy bajo (deslizas de verdad).
+    //    En grama el agarre es alto (barro): te arrastra.
     const slip = clamp(Math.abs(fwd) / K.MAX_SPEED, 0, 1);
-    const grip = clamp((K.GRIP - K.GRIP_SLIP * slip) * dt, 0, 1);
+    let gripRate = onGrass ? K.GRASS_GRIP : (K.GRIP - K.GRIP_SLIP * slip);
+    if (kart.drifting) gripRate = K.DRIFT_GRIP;
+    const grip = clamp(gripRate * dt, 0, 1);
     lat *= (1 - grip);
 
-    // Reconstruye la velocidad con el NUEVO rumbo.
-    const hx2 = Math.cos(kart.angle), hy2 = Math.sin(kart.angle);
-    kart.vx = hx2 * fwd - hy2 * lat;
-    kart.vy = hy2 * fwd + hx2 * lat;
+    // 5) Reconstruye la velocidad del mundo.
+    kart.vx = hx * fwd - hy * lat;
+    kart.vy = hy * fwd + hx * lat;
     kart.speed = fwd;
 
     kart.x += kart.vx * dt;
@@ -276,7 +348,7 @@
     // pista
     SAMP, HALF, projectIndex, trackS,
     DT: 1 / 30,
-    KART_R: 18,
+    KART_R,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

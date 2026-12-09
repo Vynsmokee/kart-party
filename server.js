@@ -209,7 +209,7 @@ function resetKart(p, index) {
   p.finished = false;
   p.finishTime = 0;
   p.place = 0;
-  p.input = { up: false, down: false, left: false, right: false };
+  p.input = { up: false, down: false, left: false, right: false, drift: false };
   p.item = null;
   p.gunUntil = 0; p.lastShotAt = 0;
   p.slowUntil = 0; p.boostUntil = 0; p.stunUntil = 0; p.shieldUntil = 0;
@@ -373,7 +373,8 @@ function updateCombat(room, now) {
   // Efectos activos por jugador
   for (const p of room.players.values()) {
     p.speedMul = 1;
-    if (p.boostUntil > now) p.speedMul *= 1.6;
+    p.boosting = p.boostUntil > now; // nitro/salida turbo: ignora la grama (champiñón)
+    if (p.boosting) p.speedMul *= 1.6;
     if (p.slowUntil > now) p.speedMul *= 0.45;
     p.stunned = p.stunUntil > now;
   }
@@ -722,6 +723,7 @@ io.on('connection', (socket) => {
         down: !!data.down,
         left: !!data.left,
         right: !!data.right,
+        drift: !!data.drift,
       };
       p.lastSeq = data.seq;
     }

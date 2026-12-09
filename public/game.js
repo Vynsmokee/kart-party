@@ -25,7 +25,7 @@
   let corr = { x: 0, y: 0, angle: 0 };
   let pending = [];
   let seq = 0;
-  const input = { up: false, down: false, left: false, right: false };
+  const input = { up: false, down: false, left: false, right: false, drift: false };
   let snapshots = [];
   let lastSnap = null;
   let raceTimeBase = 0;
@@ -259,6 +259,7 @@
     myKart.angle = self.angle; myKart.speed = self.speed;
     myKart.progress = self.progress; myKart.finished = self.finished;
     myKart.speedMul = self.smul || 1; myKart.stunned = !!self.stun;
+    myKart.boosting = !!self.boost; // para que la predicción ignore la grama con nitro
     // El snapshot manda posición/ángulo/velocidad-adelante; reconstruimos el vector
     // de velocidad a partir del rumbo. El poco derrape lateral se vuelve a formar en
     // los pasos que replayamos abajo, y el suavizado (corr) tapa la mínima diferencia.
@@ -284,6 +285,7 @@
   const keyMap = {
     ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
     ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+    ShiftLeft: 'drift', ShiftRight: 'drift', KeyK: 'drift', KeyL: 'drift', // derrape (hop + mini-turbo)
   };
   let useHeld = false;
   window.addEventListener('keydown', (e) => {
@@ -496,7 +498,7 @@
       while (acc >= DT && steps < 6) {
         myKartPrev = { x: myKart.x, y: myKart.y, angle: myKart.angle };
         seq += 1;
-        const inp = { up: input.up, down: input.down, left: input.left, right: input.right };
+        const inp = { up: input.up, down: input.down, left: input.left, right: input.right, drift: input.drift };
         pending.push({ seq, input: inp }); if (pending.length > 150) pending.shift();
         stepKart(myKart, inp, DT);
         resolveSelfCollision();
@@ -812,7 +814,17 @@
       // Tu cámara va pegada detrás (rel≈0): se sesga según el volante para que al
       // girar veas tu kart ladearse (3/4) en vez de siempre de espaldas.
       const rel = S.normAngle(rk.angle - Math.atan2(ef.y, ef.x) + lean * 0.9);
-      if (pr) list.push({ df: pr.df, fn: () => drawKart(pr, me.charId, me.name, true, frame, flagOf[me.id], lean, rel) });
+      if (pr) {
+        // Saltito del drift (arco hacia arriba) y llamas durante el mini-turbo.
+        let pr2 = pr;
+        if (myKart.hop > 0) {
+          const frac = myKart.hop / S.K.HOP_TIME;
+          const up = Math.sin(frac * Math.PI) * S.K.HOP_HEIGHT * pr.scale;
+          pr2 = { sx: pr.sx, sy: pr.sy - up, scale: pr.scale, df: pr.df };
+        }
+        const myFlags = (myKart.mtBoost > 0) ? Object.assign({}, flagOf[me.id], { boost: true }) : flagOf[me.id];
+        list.push({ df: pr.df, fn: () => drawKart(pr2, me.charId, me.name, true, frame, myFlags, lean, rel) });
+      }
     }
     list.sort((a, b) => b.df - a.df);
     list.forEach((k) => k.fn());
