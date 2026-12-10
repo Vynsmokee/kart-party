@@ -114,6 +114,16 @@ function clamp(v: number, lo: number, hi: number) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+/**
+ * Enganche de red (online). Lo implementa NetClient; es null en un jugador.
+ * Cuando un kart es de un peer remoto, Race se salta su física y deja que el
+ * hook le aplique el transform recibido por la red.
+ */
+export interface NetHook {
+  isRemote(k: Kart): boolean;
+  applyRemote(k: Kart, dt: number): void;
+}
+
 export class Race implements IRace {
   /**
    * The state is an accessor, not a field, because entering `Countdown` is an
@@ -149,6 +159,8 @@ export class Race implements IRace {
 
   karts: Kart[] = [];
   player!: Kart;
+  /** online: enganche de red; null en un jugador. Lo pone NetClient. */
+  net: NetHook | null = null;
   totalLaps = LAP_COUNT;
   raceTime = 0;
   countdown = 3;
@@ -463,6 +475,12 @@ export class Race implements IRace {
     for (let i = 0; i < this.karts.length; i++) {
       const k = this.karts[i];
       const p = this.prog[i];
+      // online: un kart de un peer remoto no se simula aquí — su posición llega
+      // por la red. Se le aplica el transform y se salta drive + step.
+      if (this.net && this.net.isRemote(k)) {
+        this.net.applyRemote(k, dt);
+        continue;
+      }
       let steer = 0, throttle = 0, brake = 0, drift = false;
 
       if (p.respawnT > 0) {

@@ -12,6 +12,12 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "client", "run", "dev", "--", "--port", "5191", "--strictPort"],
       "port": 5191
+    },
+    {
+      "name": "relay 3D (online)",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["server3d.js"],
+      "port": 3100
     }
   ]
 }
