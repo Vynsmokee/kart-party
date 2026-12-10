@@ -25,7 +25,7 @@ const RELAY_URL = location.port === '5191'
 const SEND_HZ = 20;
 const LERP_TAU = 0.08; // s — suavizado de la interpolación de peers
 
-type NetState = { p: [number, number, number]; q: [number, number, number, number] };
+type NetState = { p: [number, number, number]; q: [number, number, number, number]; c?: number };
 
 interface Peer {
   id: string;
@@ -35,6 +35,7 @@ interface Peer {
   target: { p: THREE.Vector3; q: THREE.Quaternion };
   vel: THREE.Vector3; // velocidad estimada desde la red (para el rebote)
   lastT: number;      // instante del último estado recibido (s)
+  char: number;       // índice de personaje/kart elegido (-1 = desconocido)
   started: boolean;   // ya recibimos al menos un estado
 }
 
@@ -108,7 +109,7 @@ export class NetClient {
     this.peers.set(id, {
       id, name, kart: null, tag: null, started: false,
       target: { p: new THREE.Vector3(), q: new THREE.Quaternion() },
-      vel: new THREE.Vector3(), lastT: 0,
+      vel: new THREE.Vector3(), lastT: 0, char: -1,
     });
   }
 
@@ -125,22 +126,31 @@ export class NetClient {
 
   /** Le da a un peer uno de los karts del campo que no sea el del jugador local. */
   private assignKart(peer: Peer): Kart | null {
-    for (const k of this.race.karts) {
-      if (k === this.race.player || this.assigned.has(k)) continue;
-      peer.kart = k;
-      this.assigned.add(k);
-      this.byKart.set(k, peer);
-      peer.tag = makeNameTag(peer.name);
-      peer.tag.position.set(0, 1.5, 0); // ~1.5 m sobre el kart
-      k.object.add(peer.tag);
-      return k;
-    }
-    return null;
+    const karts = this.race.karts;
+    const free = (k: Kart | undefined): k is Kart =>
+      !!k && k !== this.race.player && !this.assigned.has(k);
+
+    // El personaje = el índice de kart (su modelo/color se hornea en init).
+    // Preferimos darle al peer el kart de SU personaje; si está ocupado (lo
+    // lleva el jugador local u otro peer), caemos a cualquiera libre.
+    let k: Kart | null = null;
+    if (peer.char >= 0 && free(karts[peer.char])) k = karts[peer.char];
+    else for (const cand of karts) { if (free(cand)) { k = cand; break; } }
+    if (!k) return null;
+
+    peer.kart = k;
+    this.assigned.add(k);
+    this.byKart.set(k, peer);
+    peer.tag = makeNameTag(peer.name);
+    peer.tag.position.set(0, 1.5, 0); // ~1.5 m sobre el kart
+    k.object.add(peer.tag);
+    return k;
   }
 
   private onState(id: string, s: NetState) {
     let peer = this.peers.get(id);
     if (!peer) { this.addPeer(id, 'Player'); peer = this.peers.get(id)!; }
+    if (typeof s.c === 'number') peer.char = s.c; // personaje elegido (antes de asignar)
     if (!peer.kart && this.race.karts.length) {
       const k = this.assignKart(peer);
       // coloca de golpe la primera vez para no interpolar desde el origen
@@ -182,7 +192,7 @@ export class NetClient {
     const me = this.race.player;
     if (!me || !this.socket.connected) return;
     const p = me.position, q = me.quaternion;
-    this.socket.emit('state', { p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w] });
+    this.socket.emit('state', { p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w], c: this.race.selectedKart });
   }
 
   /** Un peer arrancó la carrera: empezamos nosotros también (si no lo estamos). */
