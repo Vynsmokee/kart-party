@@ -62,6 +62,12 @@ function makeNameTag(name: string): THREE.Sprite {
   return sp;
 }
 
+/** Escapa texto que viene de la red antes de meterlo en innerHTML. */
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+}
+
 export class NetClient {
   private socket: Socket;
   private race: Race;
@@ -72,6 +78,8 @@ export class NetClient {
   private sendTimer: number | null = null;
   private prevState: RaceState;
   private suppressStartEmit = false;
+  private myName: string;
+  private lobbyEl: HTMLDivElement | null = null;
   readonly room: string;
   myId = '';
 
@@ -79,7 +87,10 @@ export class NetClient {
     this.race = ctx.race as Race;
     this.bus = ctx.bus;
     this.prevState = this.race.state;
+    this.myName = name;
     this.room = room;
+    this.ensureLobby();
+    this.renderLobby();
     this.socket = io(RELAY_URL, { transports: ['websocket'] });
 
     this.socket.on('connect', () => this.socket.emit('join', { room, name }));
@@ -111,6 +122,7 @@ export class NetClient {
       target: { p: new THREE.Vector3(), q: new THREE.Quaternion() },
       vel: new THREE.Vector3(), lastT: 0, char: -1,
     });
+    this.renderLobby();
   }
 
   private removePeer(id: string) {
@@ -122,6 +134,7 @@ export class NetClient {
     }
     if (peer?.kart) { this.assigned.delete(peer.kart); this.byKart.delete(peer.kart); }
     this.peers.delete(id);
+    this.renderLobby();
   }
 
   /** Le da a un peer uno de los karts del campo que no sea el del jugador local. */
@@ -150,7 +163,7 @@ export class NetClient {
   private onState(id: string, s: NetState) {
     let peer = this.peers.get(id);
     if (!peer) { this.addPeer(id, 'Player'); peer = this.peers.get(id)!; }
-    if (typeof s.c === 'number') peer.char = s.c; // personaje elegido (antes de asignar)
+    if (typeof s.c === 'number' && s.c !== peer.char) { peer.char = s.c; this.renderLobby(); } // personaje elegido
     if (!peer.kart && this.race.karts.length) {
       const k = this.assignKart(peer);
       // coloca de golpe la primera vez para no interpolar desde el origen
@@ -189,10 +202,57 @@ export class NetClient {
     }
     this.prevState = st;
 
+    // el lobby solo se ve fuera de carrera (menú / resultados)
+    if (this.lobbyEl) {
+      this.lobbyEl.style.display = (st === RaceState.Menu || st === RaceState.Results) ? 'block' : 'none';
+    }
+
     const me = this.race.player;
     if (!me || !this.socket.connected) return;
     const p = me.position, q = me.quaternion;
     this.socket.emit('state', { p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w], c: this.race.selectedKart });
+  }
+
+  // ---- lobby (lista de jugadores de la sala, antes de arrancar) -------------
+  private ensureLobby() {
+    if (this.lobbyEl) return;
+    const el = document.createElement('div');
+    el.id = 'net-lobby';
+    el.style.cssText = [
+      'position:fixed', 'top:14px', 'left:14px', 'z-index:40',
+      'font:600 13px/1.4 system-ui,Segoe UI,sans-serif', 'color:#eef',
+      'background:rgba(10,14,28,0.78)', 'backdrop-filter:blur(6px)',
+      'border:1px solid rgba(255,255,255,0.12)', 'border-radius:12px',
+      'padding:10px 12px', 'min-width:150px', 'pointer-events:none',
+      'box-shadow:0 6px 24px rgba(0,0,0,0.35)',
+    ].join(';');
+    document.body.appendChild(el);
+    this.lobbyEl = el;
+  }
+
+  /** Color del personaje (del kart de ese índice); neutro si se desconoce. */
+  private charColor(char: number): string {
+    const k = char >= 0 ? this.race.karts[char] : null;
+    const col = k?.stats?.color;
+    return col ? '#' + col.getHexString() : '#8893a7';
+  }
+
+  private playerRow(label: string, char: number): string {
+    const c = this.charColor(char);
+    return '<div style="display:flex;align-items:center;gap:7px;margin:3px 0">'
+      + `<span style="width:11px;height:11px;border-radius:50%;background:${c};box-shadow:0 0 0 1px rgba(255,255,255,.25)"></span>`
+      + `<span>${escapeHtml(label)}</span></div>`;
+  }
+
+  private renderLobby() {
+    if (!this.lobbyEl) return;
+    const rows = [this.playerRow(this.myName + ' (tú)', this.race.selectedKart)];
+    for (const p of this.peers.values()) rows.push(this.playerRow(p.name, p.char));
+    const count = this.peers.size + 1;
+    this.lobbyEl.innerHTML =
+      `<div style="opacity:.7;font-size:11px;letter-spacing:.04em;margin-bottom:6px">SALA ${escapeHtml(this.room)} · ${count}</div>`
+      + rows.join('')
+      + '<div style="opacity:.55;font-size:10.5px;margin-top:7px">Cualquiera arranca → empezáis todos</div>';
   }
 
   /** Un peer arrancó la carrera: empezamos nosotros también (si no lo estamos). */
@@ -225,5 +285,7 @@ export class NetClient {
     if (this.sendTimer !== null) clearInterval(this.sendTimer);
     this.socket.disconnect();
     this.race.net = null;
+    this.lobbyEl?.remove();
+    this.lobbyEl = null;
   }
 }
