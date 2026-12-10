@@ -91,7 +91,8 @@ export class NetClient {
     this.room = room;
     this.ensureLobby();
     this.renderLobby();
-    this.socket = io(RELAY_URL, { transports: ['websocket'] });
+    // websocket primero; polling de respaldo por si el host no hace upgrade a WS.
+    this.socket = io(RELAY_URL, { transports: ['websocket', 'polling'] });
 
     this.socket.on('connect', () => this.socket.emit('join', { room, name }));
     this.socket.on('joined', (msg: { id: string; peers: { id: string; name: string }[] }) => {
