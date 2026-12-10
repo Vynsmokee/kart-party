@@ -1,12 +1,14 @@
 {
   "name": "kart-party",
   "version": "0.1.0",
-  "description": "Kart racer 2D multijugador en tiempo real para los amigos",
+  "description": "Kart racer 3D multijugador en tiempo real para los amigos",
   "type": "commonjs",
-  "main": "server.js",
+  "main": "server3d.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js"
+    "start": "node server3d.js",
+    "dev": "node server3d.js",
+    "build": "npm --prefix client install && npm --prefix client run build",
+    "start-2d-legacy": "node server.js"
   },
   "engines": {
     "node": ">=18"
