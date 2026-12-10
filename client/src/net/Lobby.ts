@@ -79,7 +79,7 @@ export function showLobbyLanding(onSolo: () => void): boolean {
   el.id = 'kp-landing';
   el.innerHTML = `
     <div class="card">
-      <h1>KART PARTY</h1>
+      <h1>KART ROYALE</h1>
       <p class="sub">Carreras con amigos — crea una sala y pásales el código.</p>
 
       <label for="kp-name">Tu nombre</label>
