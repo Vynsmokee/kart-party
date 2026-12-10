@@ -214,6 +214,11 @@ export class Menus {
     // finish times are not on IRace, so we stamp them off the bus ourselves
     ctx.bus.on((e) => {
       if (e.type === 'finish') this.finishTimes.set(e.kart.id, ctx.race.raceTime);
+      // online: un peer arrancó la carrera — arrancamos nosotros también, a la vez.
+      if (e.type === 'ui' && e.name === 'net-start' &&
+          (ctx.race.state === RaceState.Menu || ctx.race.state === RaceState.Results)) {
+        this.startRace(ctx);
+      }
     });
     this.fillRoster(ctx);
     this.controls.attach(ctx);

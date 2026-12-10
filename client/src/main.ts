@@ -79,13 +79,6 @@ const scenery = new Scenery();
 const effects = new Effects();
 const items = new Items();
 const race = new Race();
-// --- online (fase 1): si la URL trae ?room, conecta el multijugador ----------
-const _room = new URLSearchParams(location.search).get('room');
-if (_room) {
-  import('./net/NetClient')
-    .then(({ NetClient }) => { new NetClient(race, _room, 'Player'); console.log('[net] online, sala', _room); })
-    .catch((e) => console.warn('[net] no se pudo iniciar el online', e));
-}
 const camera = new ChaseCamera();
 const hud = new HUD();
 const audio = new Audio();
@@ -127,6 +120,14 @@ const ctx: Ctx = {
 // contract, so the instance is also published here — one place to look, and a
 // safe target for a future `materials` field on `Ctx`.
 (ctx as any).materials = materials;
+
+// --- online (fase 1 + salida sincronizada): si la URL trae ?room, conecta -----
+const _room = new URLSearchParams(location.search).get('room');
+if (_room) {
+  import('./net/NetClient')
+    .then(({ NetClient }) => { new NetClient(ctx, _room, 'Player'); console.log('[net] online, sala', _room); })
+    .catch((e) => console.warn('[net] no se pudo iniciar el online', e));
+}
 
 // Init order matters and is load-bearing:
 //   pipeline  — sets ctx.renderer; everything that compiles a shader or reads

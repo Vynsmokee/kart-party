@@ -52,6 +52,14 @@ io.on('connection', (socket) => {
     socket.to(room).volatile.emit('peer-state', { id: socket.id, s });
   });
 
+  // Salida sincronizada: quien arranca una carrera avisa a la sala para que
+  // todos empiecen el countdown a la vez.
+  socket.on('start', () => {
+    if (!room) return;
+    socket.to(room).emit('start');
+    console.log(`[kart3d] ${socket.id} inició carrera en ${room}`);
+  });
+
   socket.on('disconnect', () => {
     if (room && rooms.has(room)) {
       const peers = rooms.get(room);

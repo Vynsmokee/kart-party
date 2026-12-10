@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { io, type Socket } from 'socket.io-client';
 import type { Race } from '../game/Race';
 import type { Kart } from '../kart/Kart';
+import { RaceState, type Ctx } from '../types';
 
 // En desarrollo (Vite en :5191) el relay vive en el puerto 3100 del mismo host;
 // en producción (lo sirve server3d.js) es el mismo origen.
@@ -36,15 +37,20 @@ interface Peer {
 export class NetClient {
   private socket: Socket;
   private race: Race;
+  private bus: Ctx['bus'];
   private peers = new Map<string, Peer>();
   private byKart = new Map<Kart, Peer>();
   private assigned = new Set<Kart>();
   private sendTimer: number | null = null;
+  private prevState: RaceState;
+  private suppressStartEmit = false;
   readonly room: string;
   myId = '';
 
-  constructor(race: Race, room: string, name: string) {
-    this.race = race;
+  constructor(ctx: Ctx, room: string, name: string) {
+    this.race = ctx.race as Race;
+    this.bus = ctx.bus;
+    this.prevState = this.race.state;
     this.room = room;
     this.socket = io(RELAY_URL, { transports: ['websocket'] });
 
@@ -56,9 +62,10 @@ export class NetClient {
     this.socket.on('peer-join', (msg: { id: string; name: string }) => this.addPeer(msg.id, msg.name));
     this.socket.on('peer-leave', (msg: { id: string }) => this.removePeer(msg.id));
     this.socket.on('peer-state', (msg: { id: string; s: NetState }) => this.onState(msg.id, msg.s));
+    this.socket.on('start', () => this.onRemoteStart());
 
     this.sendTimer = window.setInterval(() => this.sendLocal(), 1000 / SEND_HZ);
-    race.net = this; // instala el hook para que Race salte la física de peers
+    this.race.net = this; // instala el hook para que Race salte la física de peers
     (window as unknown as { __net?: NetClient }).__net = this; // debug
   }
 
@@ -109,10 +116,29 @@ export class NetClient {
   }
 
   private sendLocal() {
+    // salida sincronizada: si acabamos de entrar al countdown (arranque local),
+    // avisamos a la sala para que los demás empiecen a la vez.
+    const st = this.race.state;
+    if (st === RaceState.Countdown && this.prevState !== RaceState.Countdown &&
+        (this.prevState === RaceState.Menu || this.prevState === RaceState.Results)) {
+      if (!this.suppressStartEmit && this.socket.connected) this.socket.emit('start');
+      this.suppressStartEmit = false;
+    }
+    this.prevState = st;
+
     const me = this.race.player;
     if (!me || !this.socket.connected) return;
     const p = me.position, q = me.quaternion;
     this.socket.emit('state', { p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w] });
+  }
+
+  /** Un peer arrancó la carrera: empezamos nosotros también (si no lo estamos). */
+  private onRemoteStart() {
+    const st = this.race.state;
+    if (st === RaceState.Menu || st === RaceState.Results) {
+      this.suppressStartEmit = true; // no reenviar el eco cuando arranquemos
+      this.bus.emit({ type: 'ui', name: 'net-start' });
+    }
   }
 
   // ---- hook llamado desde Race.update --------------------------------------
