@@ -22,7 +22,7 @@ import { HUD } from './ui/HUD';
 import { Audio } from './audio/Audio';
 import { showLobbyLanding } from './net/Lobby';
 import { installMuteButton } from './ui/MuteButton';
-import { installMenuMusic } from './audio/MenuMusic';
+import { installGameMusic } from './audio/GameMusic';
 
 const parent = document.getElementById('app')!;
 
@@ -135,8 +135,12 @@ if (_room) {
 
 // Botón de silenciar (arriba a la derecha, visible en el menú).
 installMuteButton(audio, () => ctx.race.state);
-// Música del menú (en bucle; respeta el botón de silencio).
-installMenuMusic('/audio/menu-theme.mp3', () => audio.isMuted(), () => ctx.race.state);
+// Música según el estado: menú, salida (countdown) y carrera. Respeta el silencio.
+installGameMusic(
+  { menu: '/audio/menu-theme.mp3', grid: '/audio/starting-grid.mp3', race: '/audio/mario-circuit.mp3' },
+  () => audio.isMuted(),
+  () => ctx.race.state,
+);
 
 // Init order matters and is load-bearing:
 //   pipeline  — sets ctx.renderer; everything that compiles a shader or reads
