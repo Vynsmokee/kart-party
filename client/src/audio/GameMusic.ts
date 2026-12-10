@@ -19,7 +19,8 @@ export interface MusicTracks {
 type Key = 'menu' | 'grid' | 'race';
 
 export function installGameMusic(tracks: MusicTracks, isMuted: () => boolean, getState: () => RaceState) {
-  const VOL = 0.45;
+  // Volumen por pista: la de carrera va más alta para que se oiga sobre el motor.
+  const VOL: Record<Key, number> = { menu: 0.5, grid: 0.6, race: 0.85 };
   const els: Partial<Record<Key, HTMLAudioElement>> = {};
   (Object.keys(tracks) as Key[]).forEach((k) => {
     const url = tracks[k];
@@ -27,7 +28,7 @@ export function installGameMusic(tracks: MusicTracks, isMuted: () => boolean, ge
     const a = new Audio(url);
     a.loop = true;
     a.preload = 'auto';
-    a.volume = VOL;
+    a.volume = VOL[k];
     els[k] = a;
   });
 
@@ -59,8 +60,8 @@ export function installGameMusic(tracks: MusicTracks, isMuted: () => boolean, ge
     }
 
     const el = current ? els[current] : null;
-    if (!el) return;
-    el.volume = isMuted() ? 0 : VOL;
+    if (!el || !current) return;
+    el.volume = isMuted() ? 0 : VOL[current];
     if (st === RaceState.Paused) { if (!el.paused) el.pause(); }
     else if (el.paused) el.play().catch(() => { /* autoplay: espera un gesto */ });
   };
