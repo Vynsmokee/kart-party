@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Kart Party — Prototipo 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; font-family: system-ui, sans-serif; }
+  #c { display: block; width: 100vw; height: 100vh; }
+  #hud {
+    position: fixed; left: 14px; top: 12px; color: #fff; z-index: 5;
+    text-shadow: 0 2px 6px rgba(0,0,0,.6); pointer-events: none; line-height: 1.35;
+  }
+  #hud .big { font-size: 30px; font-weight: 800; }
+  #hud .tag { display: inline-block; margin-top: 4px; padding: 2px 10px; border-radius: 999px;
+    font-size: 13px; font-weight: 700; background: #1e2740; }
+  #hud .drift { background: #2d6cdf; }
+  #hud .boost { background: #ff7b00; }
+  #hud .grass { background: #2a7d3a; }
+  #help {
+    position: fixed; right: 14px; bottom: 12px; color: #cdd6f4; z-index: 5; font-size: 13px;
+    text-align: right; text-shadow: 0 2px 6px rgba(0,0,0,.6); line-height: 1.5;
+  }
+  #help b { color: #fff; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #cdd6f4;
+    z-index: 10; font-size: 18px; }
+</style>
+</head>
+<body>
+  <div id="loading">Cargando prototipo 3D…</div>
+  <canvas id="c"></canvas>
+  <div id="hud">
+    <div class="big"><span id="spd">0</span> <small>km/h aprox</small></div>
+    <div id="state"></div>
+  </div>
+  <div id="help">
+    <b>↑/W</b> acelerar · <b>↓/S</b> frenar · <b>←→/A D</b> girar<br>
+    <b>Shift</b> (o K/L) mantener = derrape → suelta para mini-turbo
+  </div>
+
+  <!-- Física y pista COMPARTIDAS con el juego (misma shared.js) -->
+  <script src="shared.js"></script>
+
+  <script type="importmap">
+  { "imports": { "three": "/vendor/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    const S = window.KartShared;
+    const { SAMP, HALF, TRACK, DT, stepKart, makeSpawn, K } = S;
+
+    // ---------- Escena ----------
+    const canvas = document.getElementById('c');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x8ec5ff);
+    scene.fog = new THREE.Fog(0x8ec5ff, 1400, 3400);
+
+    const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 1, 9000);
+
+    // Luces
+    scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x3a5a2a, 0.95));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+    sun.position.set(1200, 2000, 800);
+    scene.add(sun);
+
+    // ---------- Mundo: césped + pista ----------
+    // Mapeo: mundo (x, y) -> three (x, 0, y). La altura es el eje Y.
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0x3fa14a });
+    const grass = new THREE.Mesh(new THREE.PlaneGeometry(TRACK.W * 2.2, TRACK.H * 2.2), grassMat);
+    grass.rotation.x = -Math.PI / 2;
+    grass.position.set(TRACK.W / 2, -0.2, TRACK.H / 2);
+    scene.add(grass);
+
+    // Cinta de asfalto a partir de las muestras del centro (la MISMA pista del juego).
+    const N = SAMP.length;
+    const vpos = [];
+    const idx = [];
+    for (let i = 0; i < N; i++) {
+      const p = SAMP[i];
+      vpos.push(p.x + p.nx * HALF, 0.1, p.y + p.ny * HALF);
+      vpos.push(p.x - p.nx * HALF, 0.1, p.y - p.ny * HALF);
+    }
+    for (let i = 0; i < N; i++) {
+      const a = i * 2, b = i * 2 + 1, c = ((i + 1) % N) * 2, d = ((i + 1) % N) * 2 + 1;
+      idx.push(a, b, c, b, d, c);
+    }
+    const road = new THREE.BufferGeometry();
+    road.setAttribute('position', new THREE.Float32BufferAttribute(vpos, 3));
+    road.setIndex(idx);
+    road.computeVertexNormals();
+    scene.add(new THREE.Mesh(road, new THREE.MeshStandardMaterial({ color: 0x3a3f4b, side: THREE.DoubleSide })));
+
+    // Línea de meta (damero) sobre SAMP[0]
+    {
+      const p = SAMP[0];
+      const geo = new THREE.PlaneGeometry(HALF * 2, 36);
+      const finish = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff }));
+      finish.rotation.x = -Math.PI / 2;
+      finish.rotation.z = -Math.atan2(p.ty, p.tx);
+      finish.position.set(p.x, 0.2, p.y);
+      scene.add(finish);
+    }
+
+    // Postes al borde (sensación de velocidad) y dashes centrales.
+    const postGeo = new THREE.BoxGeometry(10, 60, 10);
+    const postRed = new THREE.MeshStandardMaterial({ color: 0xe03b3b });
+    const postWhite = new THREE.MeshStandardMaterial({ color: 0xf2f2f2 });
+    const dashMat = new THREE.MeshStandardMaterial({ color: 0xf4d35e });
+    for (let i = 0; i < N; i += 6) {
+      const p = SAMP[i];
+      const mat = (i / 6) % 2 === 0 ? postRed : postWhite;
+      for (const s of [1, -1]) {
+        const off = HALF + 26;
+        const post = new THREE.Mesh(postGeo, mat);
+        post.position.set(p.x + p.nx * off * s, 30, p.y + p.ny * off * s);
+        scene.add(post);
+      }
+      // dash central
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(10, 44), dashMat);
+      dash.rotation.x = -Math.PI / 2;
+      dash.rotation.z = -Math.atan2(p.ty, p.tx);
+      dash.position.set(p.x, 0.25, p.y);
+      scene.add(dash);
+    }
+
+    // ---------- Kart (3D sencillo, se ve el rumbo) ----------
+    function makeKart(color) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(40, 13, 24),
+        new THREE.MeshStandardMaterial({ color }));
+      body.position.y = 10; g.add(body);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(18, 11, 20),
+        new THREE.MeshStandardMaterial({ color: 0x2b3350 }));
+      roof.position.set(-3, 20, 0); g.add(roof);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(3, 8, 16),
+        new THREE.MeshStandardMaterial({ color: 0x6fd3ff }));
+      glass.position.set(8, 19, 0); g.add(glass);
+      const wheelGeo = new THREE.BoxGeometry(11, 11, 6);
+      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x15171f });
+      for (const [wx, wz] of [[13, 14], [13, -14], [-14, 14], [-14, -14]]) {
+        const w = new THREE.Mesh(wheelGeo, wheelMat);
+        w.position.set(wx, 6, wz); g.add(w);
+      }
+      return g;
+    }
+    const kartMesh = makeKart(0xd33b3b);
+    scene.add(kartMesh);
+
+    // ---------- Física (tu stepKart) ----------
+    const spawn = makeSpawn(0);
+    const kart = { x: spawn.x, y: spawn.y, angle: spawn.angle, speed: 0, progress: 0, prevS: undefined };
+
+    const input = { up: false, down: false, left: false, right: false, drift: false };
+    const keyMap = {
+      ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
+      ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+      ShiftLeft: 'drift', ShiftRight: 'drift', KeyK: 'drift', KeyL: 'drift',
+    };
+    addEventListener('keydown', (e) => { const k = keyMap[e.code]; if (k) { input[k] = true; e.preventDefault(); } });
+    addEventListener('keyup', (e) => { const k = keyMap[e.code]; if (k) { input[k] = false; e.preventDefault(); } });
+
+    // ---------- Cámara de persecución ----------
+    const CAM = { dist: 230, height: 115, lookAhead: 150, lookY: 28, tau: 0.09 };
+    const camPos = new THREE.Vector3(
+      kart.x - Math.cos(kart.angle) * CAM.dist, CAM.height, kart.y - Math.sin(kart.angle) * CAM.dist);
+    camera.position.copy(camPos);
+
+    // ---------- Bucle ----------
+    const spdEl = document.getElementById('spd');
+    const stateEl = document.getElementById('state');
+    let acc = 0, last = performance.now();
+    document.getElementById('loading').remove();
+
+    function frame(now) {
+      requestAnimationFrame(frame);
+      let dt = (now - last) / 1000; last = now;
+      if (dt > 0.1) dt = 0.1;
+
+      // Física a paso fijo (idéntico al juego).
+      acc += dt;
+      let steps = 0;
+      while (acc >= DT && steps < 5) {
+        kart.finished = false; // free-roam: nunca termina
+        stepKart(kart, input, DT);
+        acc -= DT; steps += 1;
+      }
+
+      // Kart en 3D (rumbo, saltito del hop, ladeo al derrapar).
+      kartMesh.position.set(kart.x, (kart.hop > 0 ? Math.sin((kart.hop / K.HOP_TIME) * Math.PI) * K.HOP_HEIGHT : 0), kart.y);
+      kartMesh.rotation.y = -kart.angle;
+      const roll = kart.drifting ? 0.18 * kart.driftDir : 0;
+      kartMesh.rotation.x = roll * Math.sin(-kart.angle);
+      kartMesh.rotation.z = roll * Math.cos(-kart.angle);
+
+      // Cámara: detrás y arriba, mirando adelante, con suavizado.
+      const fx = Math.cos(kart.angle), fz = Math.sin(kart.angle);
+      const target = new THREE.Vector3(kart.x - fx * CAM.dist, CAM.height, kart.y - fz * CAM.dist);
+      const a = 1 - Math.exp(-dt / CAM.tau);
+      camPos.lerp(target, a);
+      camera.position.copy(camPos);
+      camera.lookAt(kart.x + fx * CAM.lookAhead, CAM.lookY, kart.y + fz * CAM.lookAhead);
+
+      // HUD
+      spdEl.textContent = Math.round(Math.abs(kart.speed));
+      let tag = '';
+      if (kart.mtBoost > 0) tag = '<span class="tag boost">MINI-TURBO</span>';
+      else if (kart.drifting) tag = '<span class="tag drift">DERRAPE ' + (kart.driftCharge >= K.MT_CHARGE2 ? '●●' : kart.driftCharge >= K.MT_CHARGE1 ? '●' : '…') + '</span>';
+      // ¿grama? (mismo criterio que la física)
+      const pg = SAMP[S.projectIndex(kart.x, kart.y)];
+      const lat = (kart.x - pg.x) * pg.nx + (kart.y - pg.y) * pg.ny;
+      if (Math.abs(lat) > HALF && kart.mtBoost <= 0) tag += ' <span class="tag grass">GRAMA</span>';
+      stateEl.innerHTML = tag;
+
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(frame);
+
+    addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>

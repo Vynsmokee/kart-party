@@ -9,6 +9,19 @@ podio con premios al final.
 - **Cliente**: HTML5 Canvas puro con predicción + interpolación (netcode suave)
 - **Sin paso de compilación**: todo es JS plano
 
+## Base 3D nueva — `client/` (en construcción)
+Estamos migrando el cliente a un motor **3D real** (Three.js) partiendo de
+**[kart-royale](https://github.com/ryancampbell/kart-royale)** de Ryan Campbell,
+usado bajo **licencia MIT** (ver `client/LICENSE`). Modelos, pista y efectos se
+generan por código. Por defecto arranca con un **look limpio** (sin el
+post-proceso cinematográfico); añade `?cinematic` a la URL para el look filmico
+original. El multijugador online (nuestro servidor) se montará encima.
+
+```bash
+npm --prefix client install
+npm --prefix client run dev    # abre el puerto que indique Vite
+```
+
 ## Correr en local
 ```bash
 npm install
