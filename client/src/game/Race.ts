@@ -220,6 +220,12 @@ export class Race implements IRace {
   private pauseThrottleClear = false;
   /** index into `karts` the human drives; see `selectKart` */
   private selected = 0;
+  /**
+   * Slot de salida del jugador local. 0 (pole) sin conexión; en online lo fija
+   * el netcode con el "asiento" que asigna el servidor, para que cada jugador
+   * arranque en una posición distinta de la parrilla.
+   */
+  gridSeat = 0;
 
   // ---------------------------------------------------------------- lifecycle
 
@@ -326,9 +332,11 @@ export class Race implements IRace {
    * owns pole trade places, so the human always starts at the front.
    */
   private slotFor(i: number): number {
-    if (this.selected === 0) return i;
-    if (i === this.selected) return 0;
-    if (i === 0) return this.selected;
+    // El jugador va a su asiento (pole sin conexión); quien estuviera en ese
+    // slot se cambia al slot que el jugador habría ocupado por índice.
+    const mine = this.gridSeat;
+    if (i === this.selected) return mine;
+    if (i === mine) return this.selected;
     return i;
   }
 

@@ -97,11 +97,13 @@ export class NetClient {
     this.socket = io(RELAY_URL, { transports: ['websocket', 'polling'] });
 
     this.socket.on('connect', () => this.socket.emit('join', { room, name }));
-    this.socket.on('joined', (msg: { id: string; host?: string; peers: { id: string; name: string }[] }) => {
+    this.socket.on('joined', (msg: { id: string; host?: string; seat?: number; peers: { id: string; name: string }[] }) => {
       this.myId = msg.id;
       for (const p of msg.peers) this.addPeer(p.id, p.name);
       this.hostId = msg.host ?? null;
       this.isHost = msg.host === msg.id;
+      // asiento de salida único: coloca al jugador local en su slot de parrilla
+      if (typeof msg.seat === 'number') this.race.gridSeat = msg.seat;
       this.renderLobby();
     });
     this.socket.on('host', (m: { host: string | null }) => {

@@ -31,6 +31,24 @@ const io = new Server(server, { cors: { origin: true, methods: ['GET', 'POST'] }
 const rooms = new Map();
 /** room (string) -> socketId del anfitrión (el primero que entró) */
 const roomHost = new Map();
+/** room (string) -> Map(socketId -> asiento) : slot de salida único por jugador */
+const roomSeats = new Map();
+
+function assignSeat(room, id) {
+  if (!roomSeats.has(room)) roomSeats.set(room, new Map());
+  const seats = roomSeats.get(room);
+  const used = new Set(seats.values());
+  let s = 0;
+  while (used.has(s)) s++; // el menor asiento libre
+  seats.set(id, s);
+  return s;
+}
+function freeSeat(room, id) {
+  const seats = roomSeats.get(room);
+  if (!seats) return;
+  seats.delete(id);
+  if (seats.size === 0) roomSeats.delete(room);
+}
 
 io.on('connection', (socket) => {
   let room = null;
@@ -45,7 +63,8 @@ io.on('connection', (socket) => {
     peers.set(socket.id, { name });
     if (!roomHost.has(room)) roomHost.set(room, socket.id); // el primero en entrar es el anfitrión
     const host = roomHost.get(room);
-    socket.emit('joined', { id: socket.id, room, peers: existing, host });
+    const seat = assignSeat(room, socket.id); // slot de salida único
+    socket.emit('joined', { id: socket.id, room, peers: existing, host, seat });
     socket.to(room).emit('peer-join', { id: socket.id, name });
     io.to(room).emit('host', { host }); // todos conocen al anfitrión actual
     console.log(`[kart3d] ${socket.id} -> sala ${room} (${peers.size} en sala, host ${host})`);
@@ -70,6 +89,7 @@ io.on('connection', (socket) => {
     if (room && rooms.has(room)) {
       const peers = rooms.get(room);
       peers.delete(socket.id);
+      freeSeat(room, socket.id);
       socket.to(room).emit('peer-leave', { id: socket.id });
       // si se fue el anfitrión, promociona al siguiente que quede
       if (roomHost.get(room) === socket.id) {
