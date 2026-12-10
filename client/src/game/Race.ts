@@ -122,6 +122,10 @@ function clamp(v: number, lo: number, hi: number) {
 export interface NetHook {
   isRemote(k: Kart): boolean;
   applyRemote(k: Kart, dt: number): void;
+  /** ¿puede este jugador arrancar la carrera? (solo el anfitrión en online). */
+  canStart(): boolean;
+  /** aviso visual cuando un no-anfitrión intenta arrancar. */
+  flashWaitHost?(): void;
 }
 
 export class Race implements IRace {

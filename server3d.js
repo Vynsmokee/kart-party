@@ -29,6 +29,8 @@ const io = new Server(server, { cors: { origin: true, methods: ['GET', 'POST'] }
 
 /** room (string) -> Map(socketId -> { name }) */
 const rooms = new Map();
+/** room (string) -> socketId del anfitrión (el primero que entró) */
+const roomHost = new Map();
 
 io.on('connection', (socket) => {
   let room = null;
@@ -41,9 +43,12 @@ io.on('connection', (socket) => {
     const peers = rooms.get(room);
     const existing = [...peers.entries()].map(([id, p]) => ({ id, name: p.name }));
     peers.set(socket.id, { name });
-    socket.emit('joined', { id: socket.id, room, peers: existing });
+    if (!roomHost.has(room)) roomHost.set(room, socket.id); // el primero en entrar es el anfitrión
+    const host = roomHost.get(room);
+    socket.emit('joined', { id: socket.id, room, peers: existing, host });
     socket.to(room).emit('peer-join', { id: socket.id, name });
-    console.log(`[kart3d] ${socket.id} -> sala ${room} (${peers.size} en sala)`);
+    io.to(room).emit('host', { host }); // todos conocen al anfitrión actual
+    console.log(`[kart3d] ${socket.id} -> sala ${room} (${peers.size} en sala, host ${host})`);
   });
 
   socket.on('state', (s) => {
@@ -56,16 +61,23 @@ io.on('connection', (socket) => {
   // todos empiecen el countdown a la vez.
   socket.on('start', () => {
     if (!room) return;
+    if (roomHost.get(room) !== socket.id) return; // solo el anfitrión puede arrancar
     socket.to(room).emit('start');
-    console.log(`[kart3d] ${socket.id} inició carrera en ${room}`);
+    console.log(`[kart3d] el anfitrión ${socket.id} inició carrera en ${room}`);
   });
 
   socket.on('disconnect', () => {
     if (room && rooms.has(room)) {
       const peers = rooms.get(room);
       peers.delete(socket.id);
-      if (peers.size === 0) rooms.delete(room);
       socket.to(room).emit('peer-leave', { id: socket.id });
+      // si se fue el anfitrión, promociona al siguiente que quede
+      if (roomHost.get(room) === socket.id) {
+        const next = peers.keys().next().value || null;
+        if (next) { roomHost.set(room, next); io.to(room).emit('host', { host: next }); }
+        else roomHost.delete(room);
+      }
+      if (peers.size === 0) { rooms.delete(room); roomHost.delete(room); }
       console.log(`[kart3d] ${socket.id} salió de ${room}`);
     }
   });

@@ -217,7 +217,7 @@ export class Menus {
       // online: un peer arrancó la carrera — arrancamos nosotros también, a la vez.
       if (e.type === 'ui' && e.name === 'net-start' &&
           (ctx.race.state === RaceState.Menu || ctx.race.state === RaceState.Results)) {
-        this.startRace(ctx);
+        this.startRace(ctx, true); // arranque de red: el anfitrión mandó empezar
       }
     });
     this.fillRoster(ctx);
@@ -390,7 +390,14 @@ export class Menus {
     this.ctx?.bus.emit({ type: 'ui', name });
   }
 
-  private startRace(ctx: Ctx) {
+  private startRace(ctx: Ctx, fromNet = false) {
+    // En online, solo el anfitrión puede arrancar. El arranque que llega por red
+    // (fromNet) sí procede: es el anfitrión diciéndole a todos que empiecen.
+    const net = (ctx.race as { net?: { canStart(): boolean; flashWaitHost?(): void } }).net;
+    if (!fromNet && net && !net.canStart()) {
+      net.flashWaitHost?.();
+      return;
+    }
     this.forced = null;
     this.localTitle = false;
     this.selecting = false;

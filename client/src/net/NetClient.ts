@@ -82,6 +82,8 @@ export class NetClient {
   private lobbyEl: HTMLDivElement | null = null;
   readonly room: string;
   myId = '';
+  isHost = false; // true si somos el anfitrión de la sala (el primero que entró)
+  private hostId: string | null = null;
 
   constructor(ctx: Ctx, room: string, name: string) {
     this.race = ctx.race as Race;
@@ -95,9 +97,17 @@ export class NetClient {
     this.socket = io(RELAY_URL, { transports: ['websocket', 'polling'] });
 
     this.socket.on('connect', () => this.socket.emit('join', { room, name }));
-    this.socket.on('joined', (msg: { id: string; peers: { id: string; name: string }[] }) => {
+    this.socket.on('joined', (msg: { id: string; host?: string; peers: { id: string; name: string }[] }) => {
       this.myId = msg.id;
       for (const p of msg.peers) this.addPeer(p.id, p.name);
+      this.hostId = msg.host ?? null;
+      this.isHost = msg.host === msg.id;
+      this.renderLobby();
+    });
+    this.socket.on('host', (m: { host: string | null }) => {
+      this.hostId = m.host;
+      this.isHost = !!this.myId && m.host === this.myId;
+      this.renderLobby();
     });
     this.socket.on('peer-join', (msg: { id: string; name: string }) => this.addPeer(msg.id, msg.name));
     this.socket.on('peer-leave', (msg: { id: string }) => this.removePeer(msg.id));
@@ -238,23 +248,26 @@ export class NetClient {
     return col ? '#' + col.getHexString() : '#8893a7';
   }
 
-  private playerRow(label: string, char: number): string {
+  private playerRow(label: string, char: number, host = false): string {
     const c = this.charColor(char);
     return '<div style="display:flex;align-items:center;gap:7px;margin:3px 0">'
       + `<span style="width:11px;height:11px;border-radius:50%;background:${c};box-shadow:0 0 0 1px rgba(255,255,255,.25)"></span>`
-      + `<span>${escapeHtml(label)}</span></div>`;
+      + `<span>${escapeHtml(label)}${host ? ' 👑' : ''}</span></div>`;
   }
 
   private renderLobby() {
     if (!this.lobbyEl) return;
-    const rows = [this.playerRow(this.myName + ' (tú)', this.race.selectedKart)];
-    for (const p of this.peers.values()) rows.push(this.playerRow(p.name, p.char));
+    const rows = [this.playerRow(this.myName + ' (tú)', this.race.selectedKart, this.myId !== '' && this.myId === this.hostId)];
+    for (const p of this.peers.values()) rows.push(this.playerRow(p.name, p.char, p.id === this.hostId));
     const count = this.peers.size + 1;
+    const hint = this.isHost
+      ? '👑 Eres el anfitrión · pulsa Empezar cuando queráis'
+      : 'Esperando a que el anfitrión empiece…';
     this.lobbyEl.innerHTML =
       `<div style="opacity:.75;font-size:11px;letter-spacing:.06em;margin-bottom:6px">SALA <b style="letter-spacing:.14em;color:#ffd27a">${escapeHtml(this.room)}</b> · ${count}</div>`
       + rows.join('')
       + '<button id="kp-invite" style="pointer-events:auto;margin-top:9px;width:100%;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#dfe6f5;border-radius:9px;padding:7px;font:600 11.5px system-ui;cursor:pointer">⧉ Copiar invitación</button>'
-      + '<div style="opacity:.55;font-size:10.5px;margin-top:7px">Cualquiera arranca → empezáis todos</div>';
+      + `<div id="kp-hint" style="opacity:.6;font-size:10.5px;margin-top:7px">${hint}</div>`;
     const btn = this.lobbyEl.querySelector<HTMLButtonElement>('#kp-invite');
     if (btn) btn.onclick = () => this.copyInvite(btn);
   }
@@ -281,6 +294,17 @@ export class NetClient {
 
   // ---- hook llamado desde Race.update --------------------------------------
   isRemote(k: Kart): boolean { return this.assigned.has(k); }
+  canStart(): boolean { return this.isHost; }
+
+  /** Aviso cuando un no-anfitrión intenta arrancar. */
+  flashWaitHost() {
+    const el = this.lobbyEl?.querySelector<HTMLElement>('#kp-hint');
+    if (!el) return;
+    el.textContent = '⛔ Solo el anfitrión puede empezar la carrera';
+    el.style.color = '#ff8a9a';
+    el.style.opacity = '1';
+    setTimeout(() => this.renderLobby(), 1800);
+  }
 
   applyRemote(k: Kart, dt: number): void {
     const peer = this.byKart.get(k);
