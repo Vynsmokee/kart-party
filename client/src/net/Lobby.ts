@@ -73,6 +73,12 @@ export function showLobbyLanding(onSolo: () => void): boolean {
     #kp-landing .solo a{color:#9fb0d6;font-size:12.5px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
     #kp-landing .solo a:hover{color:#eef}
     #kp-landing .err{color:#ff8a9a;font-size:12px;min-height:16px;margin-top:8px}
+    #kp-landing .code-big{margin:14px 0 4px;text-align:center;font:800 42px ui-monospace,SFMono-Regular,monospace;
+      letter-spacing:.22em;color:#ffd27a;background:rgba(0,0,0,.3);border:1px dashed rgba(255,210,122,.45);
+      border-radius:14px;padding:18px 0}
+    #kp-landing .code-hint{text-align:center;font-size:11.5px;opacity:.55;margin:0 0 16px}
+    #kp-landing .ghost2{width:100%;background:rgba(255,255,255,.1);color:#eef;border:1px solid rgba(255,255,255,.16);margin-bottom:10px}
+    #kp-landing .ghost2:hover{background:rgba(255,255,255,.16)}
   `;
 
   const el = document.createElement('div');
@@ -107,7 +113,34 @@ export function showLobbyLanding(onSolo: () => void): boolean {
   nameInput.value = savedName;
   (savedName ? codeInput : nameInput).focus();
 
-  const create = () => goToRoom(genCode(), pickName(nameInput));
+  const card = el.querySelector<HTMLDivElement>('.card')!;
+
+  // Tras crear, muestra el código en grande para compartirlo antes de entrar.
+  const showCreated = (code: string, name: string) => {
+    const link = location.origin + location.pathname + '?room=' + encodeURIComponent(code);
+    card.innerHTML = `
+      <h1>KART ROYALE</h1>
+      <p class="sub">¡Sala creada! Pásales el código (o el enlace) a tus amigos.</p>
+      <div class="code-big">${code}</div>
+      <p class="code-hint">Entran en “Unirse” y escriben este código</p>
+      <button class="ghost2" id="kp-copy2">⧉ Copiar enlace de invitación</button>
+      <button class="primary" id="kp-enter">Entrar a la sala</button>
+      <div class="solo"><a id="kp-back">← Volver</a></div>
+    `;
+    card.querySelector('#kp-enter')!.addEventListener('click', () => goToRoom(code, name));
+    card.querySelector('#kp-back')!.addEventListener('click', () => location.reload());
+    const copy = card.querySelector<HTMLButtonElement>('#kp-copy2')!;
+    copy.addEventListener('click', () => {
+      const ok = () => { copy.textContent = '✓ ¡Enlace copiado!'; setTimeout(() => { copy.textContent = '⧉ Copiar enlace de invitación'; }, 1500); };
+      navigator.clipboard?.writeText(link).then(ok).catch(() => {
+        const t = document.createElement('input'); t.value = link; document.body.appendChild(t); t.select();
+        try { document.execCommand('copy'); ok(); } catch { copy.textContent = link; }
+        t.remove();
+      });
+    });
+  };
+
+  const create = () => showCreated(genCode(), pickName(nameInput));
   const join = () => {
     const code = cleanCode(codeInput.value);
     if (!code) { err.textContent = 'Escribe el código de la sala.'; codeInput.focus(); return; }
