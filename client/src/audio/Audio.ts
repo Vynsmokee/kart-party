@@ -999,8 +999,13 @@ export class Audio implements System {
       this.synth = s;
       this.ambience = new Ambience(s);
       this.charge = new DriftCharge(s);
-      this.music = new Music(s);
-      this.music.start();
+      // kart-party: sin música por defecto — solo SFX. Añade ?music a la URL
+      // para reactivar la banda sonora. Todo lo demás (SFX, ambiente, motor,
+      // drift) sigue igual; la música es la única pista que se omite.
+      if (new URLSearchParams(location.search).has('music')) {
+        this.music = new Music(s);
+        this.music.start();
+      }
       return true;
     } catch (err) {
       // A refused or exhausted AudioContext must never take the frame loop with
