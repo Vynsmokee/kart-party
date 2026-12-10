@@ -251,9 +251,23 @@ export class NetClient {
     for (const p of this.peers.values()) rows.push(this.playerRow(p.name, p.char));
     const count = this.peers.size + 1;
     this.lobbyEl.innerHTML =
-      `<div style="opacity:.7;font-size:11px;letter-spacing:.04em;margin-bottom:6px">SALA ${escapeHtml(this.room)} · ${count}</div>`
+      `<div style="opacity:.75;font-size:11px;letter-spacing:.06em;margin-bottom:6px">SALA <b style="letter-spacing:.14em;color:#ffd27a">${escapeHtml(this.room)}</b> · ${count}</div>`
       + rows.join('')
+      + '<button id="kp-invite" style="pointer-events:auto;margin-top:9px;width:100%;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#dfe6f5;border-radius:9px;padding:7px;font:600 11.5px system-ui;cursor:pointer">⧉ Copiar invitación</button>'
       + '<div style="opacity:.55;font-size:10.5px;margin-top:7px">Cualquiera arranca → empezáis todos</div>';
+    const btn = this.lobbyEl.querySelector<HTMLButtonElement>('#kp-invite');
+    if (btn) btn.onclick = () => this.copyInvite(btn);
+  }
+
+  private copyInvite(btn: HTMLButtonElement) {
+    const link = location.origin + location.pathname + '?room=' + encodeURIComponent(this.room);
+    const ok = () => { btn.textContent = '✓ ¡Enlace copiado!'; setTimeout(() => { btn.textContent = '⧉ Copiar invitación'; }, 1500); };
+    navigator.clipboard?.writeText(link).then(ok).catch(() => {
+      const t = document.createElement('input');
+      t.value = link; document.body.appendChild(t); t.select();
+      try { document.execCommand('copy'); ok(); } catch { btn.textContent = link; }
+      t.remove();
+    });
   }
 
   /** Un peer arrancó la carrera: empezamos nosotros también (si no lo estamos). */

@@ -20,6 +20,7 @@ import { Race } from './game/Race';
 import { ChaseCamera } from './game/Camera';
 import { HUD } from './ui/HUD';
 import { Audio } from './audio/Audio';
+import { showLobbyLanding } from './net/Lobby';
 
 const parent = document.getElementById('app')!;
 
@@ -1049,11 +1050,18 @@ function installContextRecovery() {
   };
 }
 
-boot().catch((err) => {
-  console.error('[boot] failed', err);
-  document.body.innerHTML =
-    `<pre style="color:#f66;padding:24px;font:13px ui-monospace">Boot failed:\n${err?.stack || err}</pre>`;
-});
+function startBoot() {
+  boot().catch((err) => {
+    console.error('[boot] failed', err);
+    document.body.innerHTML =
+      `<pre style="color:#f66;padding:24px;font:13px ui-monospace">Boot failed:\n${err?.stack || err}</pre>`;
+  });
+}
+
+// Pantalla de lobby: si entramos sin sala (ni ?solo), se muestra y esperamos a
+// que el jugador cree/entre a una sala (recarga a ?room) o elija "jugar solo".
+const showingLanding = showLobbyLanding(startBoot);
+if (!showingLanding) startBoot();
 
 // Expose for the screenshot harness / debugging.
 (window as any).__ctx = ctx;
