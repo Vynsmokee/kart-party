@@ -38,7 +38,12 @@ function goToRoom(code: string, name: string) {
  */
 export function showLobbyLanding(onSolo: () => void): boolean {
   const params = new URLSearchParams(location.search);
-  if (params.has('room') || params.has('solo')) return false;
+  if (params.has('solo')) return false;
+  const roomParam = cleanCode(params.get('room') || '');
+  const nameParam = (params.get('name') || '').trim();
+  // Ya tiene sala Y nombre: entra directo. Si tiene sala pero no nombre (enlace
+  // de invitación), más abajo le pedimos solo el nombre.
+  if (roomParam && nameParam) return false;
 
   const savedName = (() => { try { return localStorage.getItem('kp_name') || ''; } catch { return ''; } })();
 
@@ -140,6 +145,23 @@ export function showLobbyLanding(onSolo: () => void): boolean {
     });
   };
 
+  // Entrada por enlace (?room sin nombre): pide solo el nombre y entra a esa sala.
+  const showJoinName = (room: string) => {
+    card.innerHTML = `
+      <h1>KART ROYALE</h1>
+      <p class="sub">Te uniste a la sala <b style="color:#ffd27a;letter-spacing:.14em">${room}</b></p>
+      <label for="kp-jname">Tu nombre</label>
+      <input id="kp-jname" maxlength="16" placeholder="Tu nombre" autocomplete="off" />
+      <button class="primary" id="kp-jenter">Entrar</button>
+    `;
+    const jname = card.querySelector<HTMLInputElement>('#kp-jname')!;
+    jname.value = savedName;
+    jname.focus();
+    const enter = () => goToRoom(room, pickName(jname));
+    card.querySelector('#kp-jenter')!.addEventListener('click', enter);
+    jname.addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') enter(); });
+  };
+
   const create = () => showCreated(genCode(), pickName(nameInput));
   const join = () => {
     const code = cleanCode(codeInput.value);
@@ -152,6 +174,9 @@ export function showLobbyLanding(onSolo: () => void): boolean {
   el.querySelector('#kp-solo')!.addEventListener('click', () => { el.remove(); style.remove(); onSolo(); });
   codeInput.addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') join(); });
   nameInput.addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') create(); });
+
+  // Si llegó por enlace a una sala (sin nombre), muestra solo el campo de nombre.
+  if (roomParam) showJoinName(roomParam);
 
   return true;
 }
