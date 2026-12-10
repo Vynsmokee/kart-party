@@ -124,8 +124,9 @@ const ctx: Ctx = {
 // --- online (fase 1 + salida sincronizada): si la URL trae ?room, conecta -----
 const _room = new URLSearchParams(location.search).get('room');
 if (_room) {
+  const _name = new URLSearchParams(location.search).get('name') || ('Racer' + Math.floor(100 + Math.random() * 900));
   import('./net/NetClient')
-    .then(({ NetClient }) => { new NetClient(ctx, _room, 'Player'); console.log('[net] online, sala', _room); })
+    .then(({ NetClient }) => { new NetClient(ctx, _room, _name); console.log('[net] online, sala', _room, 'como', _name); })
     .catch((e) => console.warn('[net] no se pudo iniciar el online', e));
 }
 

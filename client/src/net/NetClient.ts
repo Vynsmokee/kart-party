@@ -30,8 +30,30 @@ interface Peer {
   id: string;
   name: string;
   kart: Kart | null;
+  tag: THREE.Sprite | null; // etiqueta flotante con el nombre
   target: { p: THREE.Vector3; q: THREE.Quaternion };
   started: boolean; // ya recibimos al menos un estado
+}
+
+/** Construye una etiqueta de nombre (sprite de texto que mira a la cámara). */
+function makeNameTag(name: string): THREE.Sprite {
+  const cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 64;
+  const g = cv.getContext('2d')!;
+  g.font = 'bold 32px system-ui, Segoe UI, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  const text = name.slice(0, 16);
+  const w = Math.min(244, g.measureText(text).width + 30);
+  g.fillStyle = 'rgba(10,14,28,0.72)';
+  g.beginPath(); g.roundRect((256 - w) / 2, 10, w, 44, 11); g.fill();
+  g.fillStyle = '#ffffff';
+  g.fillText(text, 128, 33);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(2.4, 0.6, 1); // metros
+  return sp;
 }
 
 export class NetClient {
@@ -79,13 +101,18 @@ export class NetClient {
   private addPeer(id: string, name: string) {
     if (this.peers.has(id)) return;
     this.peers.set(id, {
-      id, name, kart: null, started: false,
+      id, name, kart: null, tag: null, started: false,
       target: { p: new THREE.Vector3(), q: new THREE.Quaternion() },
     });
   }
 
   private removePeer(id: string) {
     const peer = this.peers.get(id);
+    if (peer?.tag && peer.kart) {
+      peer.kart.object.remove(peer.tag);
+      peer.tag.material.map?.dispose();
+      peer.tag.material.dispose();
+    }
     if (peer?.kart) { this.assigned.delete(peer.kart); this.byKart.delete(peer.kart); }
     this.peers.delete(id);
   }
@@ -97,6 +124,9 @@ export class NetClient {
       peer.kart = k;
       this.assigned.add(k);
       this.byKart.set(k, peer);
+      peer.tag = makeNameTag(peer.name);
+      peer.tag.position.set(0, 1.5, 0); // ~1.5 m sobre el kart
+      k.object.add(peer.tag);
       return k;
     }
     return null;
