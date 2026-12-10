@@ -7,8 +7,9 @@
 //  normalmente lleva la IA, y en vez de simularlo, se le aplica el transform
 //  recibido (interpolado). La Race llama a isRemote()/applyRemote() por frame.
 //
-//  Todavía NO hay autoridad de colisiones entre jugadores: eso es una fase
-//  posterior. Esto es el "nos vemos conducir en la misma pista".
+//  Colisiones: sin autoridad central. Cada cliente resuelve SU kart contra las
+//  posiciones de red de los demás (ya están en ACTIVE), y como collideKarts
+//  aplica solo su mitad del impulso, el rebote sale simétrico en ambos lados.
 // ============================================================================
 import * as THREE from 'three';
 import { io, type Socket } from 'socket.io-client';
@@ -32,8 +33,12 @@ interface Peer {
   kart: Kart | null;
   tag: THREE.Sprite | null; // etiqueta flotante con el nombre
   target: { p: THREE.Vector3; q: THREE.Quaternion };
-  started: boolean; // ya recibimos al menos un estado
+  vel: THREE.Vector3; // velocidad estimada desde la red (para el rebote)
+  lastT: number;      // instante del último estado recibido (s)
+  started: boolean;   // ya recibimos al menos un estado
 }
+
+const MAX_PEER_SPEED = 60; // m/s — tope sano para la velocidad estimada
 
 /** Construye una etiqueta de nombre (sprite de texto que mira a la cámara). */
 function makeNameTag(name: string): THREE.Sprite {
@@ -103,6 +108,7 @@ export class NetClient {
     this.peers.set(id, {
       id, name, kart: null, tag: null, started: false,
       target: { p: new THREE.Vector3(), q: new THREE.Quaternion() },
+      vel: new THREE.Vector3(), lastT: 0,
     });
   }
 
@@ -140,6 +146,23 @@ export class NetClient {
       // coloca de golpe la primera vez para no interpolar desde el origen
       if (k) { k.position.set(s.p[0], s.p[1], s.p[2]); k.quaternion.set(s.q[0], s.q[1], s.q[2], s.q[3]); }
     }
+    // estima la velocidad del peer a partir del desplazamiento entre estados,
+    // ANTES de pisar target.p (que aún guarda la posición anterior). Así el
+    // rebote de collideKarts lee una velocidad relativa real.
+    const now = performance.now() / 1000;
+    if (peer.started && peer.lastT > 0) {
+      const dt = now - peer.lastT;
+      if (dt > 1e-3) {
+        peer.vel.set(
+          (s.p[0] - peer.target.p.x) / dt,
+          (s.p[1] - peer.target.p.y) / dt,
+          (s.p[2] - peer.target.p.z) / dt,
+        );
+        if (peer.vel.lengthSq() > MAX_PEER_SPEED * MAX_PEER_SPEED) peer.vel.setLength(MAX_PEER_SPEED);
+      }
+    }
+    peer.lastT = now;
+
     peer.target.p.set(s.p[0], s.p[1], s.p[2]);
     peer.target.q.set(s.q[0], s.q[1], s.q[2], s.q[3]);
     peer.started = true;
@@ -180,6 +203,10 @@ export class NetClient {
     const a = 1 - Math.exp(-dt / LERP_TAU);
     k.position.lerp(peer.target.p, a);
     k.quaternion.slerp(peer.target.q, a);
+    // la física del kart remoto no corre aquí, pero el jugador local choca
+    // contra él (está en ACTIVE): le damos la velocidad de red para que el
+    // impulso de empujón/rebote de collideKarts se sienta bien.
+    k.velocity.copy(peer.vel);
     k.object.position.copy(k.position);
     k.object.quaternion.copy(k.quaternion);
   }
