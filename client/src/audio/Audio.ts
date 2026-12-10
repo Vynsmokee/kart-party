@@ -913,6 +913,7 @@ export class Audio implements System {
   private failed = false;
   private unsub: (() => void) | null = null;
   private lastVolume = -1;
+  private userMuted = false;
   private tunnel = -1;
   private sidechain = -1;
   private lastAt = new Map<string, number>();
@@ -922,6 +923,7 @@ export class Audio implements System {
 
   init(ctx: Ctx) {
     this.ctx = ctx;
+    try { this.userMuted = localStorage.getItem('kp_muted') === '1'; } catch { /* ignore */ }
     this.unsub = ctx.bus.on((e) => this.onEvent(e));
     // Audio may only start from a gesture. Until then this system is inert —
     // which is exactly what the headless capture harness needs.
@@ -953,9 +955,20 @@ export class Audio implements System {
       this.failed = true;
       return;
     }
-    const vol = ctx.settings?.masterVolume ?? 0.8;
+    const vol = this.userMuted ? 0 : (ctx.settings?.masterVolume ?? 0.8);
     if (this.build(null, vol)) this.synth!.ctx.resume().catch(() => {});
   }
+
+  /** Silencia / reactiva TODO el audio del juego (persistente). */
+  setMuted(m: boolean) {
+    this.userMuted = m;
+    try { localStorage.setItem('kp_muted', m ? '1' : '0'); } catch { /* ignore */ }
+    const vol = m ? 0 : (this.ctx?.settings?.masterVolume ?? 0.8);
+    this.lastVolume = vol;
+    this.synth?.setMasterVolume(vol);
+  }
+  isMuted(): boolean { return this.userMuted; }
+  toggleMuted(): boolean { this.setMuted(!this.userMuted); return this.userMuted; }
 
   /**
    * Diagnostic hook: bring the whole graph up against a caller-supplied context
@@ -1087,7 +1100,7 @@ export class Audio implements System {
     if (ac.state !== 'running') return;
     const now = ac.currentTime;
 
-    const vol = ctx.settings?.masterVolume ?? 0.8;
+    const vol = this.userMuted ? 0 : (ctx.settings?.masterVolume ?? 0.8);
     if (vol !== this.lastVolume) {
       this.lastVolume = vol;
       s.setMasterVolume(vol);

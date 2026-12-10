@@ -21,6 +21,7 @@ import { ChaseCamera } from './game/Camera';
 import { HUD } from './ui/HUD';
 import { Audio } from './audio/Audio';
 import { showLobbyLanding } from './net/Lobby';
+import { installMuteButton } from './ui/MuteButton';
 
 const parent = document.getElementById('app')!;
 
@@ -130,6 +131,9 @@ if (_room) {
     .then(({ NetClient }) => { new NetClient(ctx, _room, _name); console.log('[net] online, sala', _room, 'como', _name); })
     .catch((e) => console.warn('[net] no se pudo iniciar el online', e));
 }
+
+// Botón de silenciar (arriba a la derecha, visible en el menú).
+installMuteButton(audio, () => ctx.race.state);
 
 // Init order matters and is load-bearing:
 //   pipeline  — sets ctx.renderer; everything that compiles a shader or reads
