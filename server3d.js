@@ -71,5 +71,6 @@ io.on('connection', (socket) => {
   });
 });
 
-const PORT = process.env.PORT3D || 3100;
+// Los hosts (Render, Railway, Heroku…) inyectan PORT; respétalo primero.
+const PORT = process.env.PORT || process.env.PORT3D || 3100;
 server.listen(PORT, () => console.log(`[kart3d] relay escuchando en :${PORT}`));
